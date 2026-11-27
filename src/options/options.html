@@ -11,14 +11,24 @@
         <header class="options-header">
             <img src="../../icons/mailarchiv.svg" alt="" class="options-logo">
             <div>
-                <h1>Mail-Archiver – Einstellungen</h1>
-                <p>Verbindung, Darstellung, Antwortverhalten und Konfigurations-Export frei konfigurieren.</p>
+                <h1 data-i18n="optTitle">Mail-Archiver – Einstellungen</h1>
+                <p data-i18n="optSub">Server-Profile, Darstellung, Sprache, Dark Mode, Antwortverhalten &amp; Export konfigurieren.</p>
             </div>
         </header>
 
         <section class="options-card">
             <form id="settings-form">
-                <h2 class="section-title">1. Verbindung &amp; Server</h2>
+                <h2 class="section-title" data-i18n="secConnection">1. Server-Profile &amp; Verbindung</h2>
+
+                <div class="field-group">
+                    <label for="profile-select">Aktives Server-Profil</label>
+                    <div class="input-row">
+                        <select id="profile-select"></select>
+                        <button type="button" id="add-profile-btn" class="btn btn-secondary btn-sm">+ Profil</button>
+                        <button type="button" id="delete-profile-btn" class="btn btn-danger-outline btn-sm">Löschen</button>
+                    </div>
+                    <small>Verwalte beliebig viele Mail-Archiver-Server (z. B. Firmenarchiv &amp; Mandantenarchiv) und wechsle direkt in der Thunderbird-Leiste.</small>
+                </div>
 
                 <div class="field-group">
                     <label for="base-url">Mail-Archiver API Server-URL *</label>
@@ -73,15 +83,34 @@
                     </div>
                 </details>
 
-                <h2 class="section-title">2. Darstellung &amp; Suche</h2>
+                <h2 class="section-title" data-i18n="secDisplay">2. Darstellung, Sprache &amp; Suche</h2>
 
-                <div class="grid-2">
+                <div class="grid-3">
                     <div class="field-group">
-                        <label for="display-name">Anzeigename (Tab &amp; Thunderbird-Leiste)</label>
+                        <label for="display-name">Profil- &amp; Anzeigename</label>
                         <input type="text" id="display-name" name="displayName" maxlength="60" placeholder="Mail-Archiver">
-                        <small>Frei wählbarer Name, z. B. Firmenname oder „E-Mail-Archiv“.</small>
                     </div>
 
+                    <div class="field-group">
+                        <label for="theme-select">Design (Dark Mode)</label>
+                        <select id="theme-select" name="theme">
+                            <option value="system">System / Thunderbird</option>
+                            <option value="light">Hell</option>
+                            <option value="dark">Dunkel</option>
+                        </select>
+                    </div>
+
+                    <div class="field-group">
+                        <label for="language-select">Sprache / Language</label>
+                        <select id="language-select" name="language">
+                            <option value="auto">Automatisch</option>
+                            <option value="de">Deutsch</option>
+                            <option value="en">English</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="grid-2">
                     <div class="field-group">
                         <label for="page-size">Treffer pro Seite</label>
                         <select id="page-size" name="pageSize">
@@ -91,6 +120,12 @@
                             <option value="50">50</option>
                             <option value="100">100</option>
                         </select>
+                    </div>
+                    <div class="field-group">
+                        <label class="checkbox-label" style="margin-top: 28px;">
+                            <input type="checkbox" id="highlight-terms" name="highlightSearchTerms">
+                            <span>Suchbegriffe in Trefferliste &amp; Vorschau gelb hervorheben</span>
+                        </label>
                     </div>
                 </div>
 
@@ -176,6 +211,13 @@
                     <label class="checkbox-label">
                         <input type="checkbox" id="include-quote" name="includeQuoteOnReply">
                         <span>Beim Antworten Originaltext als Zitat in die neue E-Mail übernehmen</span>
+                    </label>
+                </div>
+
+                <div class="field-group">
+                    <label class="checkbox-label">
+                        <input type="checkbox" id="forward-attachments" name="forwardWithAttachments">
+                        <span>Beim Weiterleiten Original-Anhänge automatisch ins Verfassen-Fenster übernehmen</span>
                     </label>
                 </div>
 

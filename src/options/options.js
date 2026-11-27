@@ -4,10 +4,16 @@ import {
     loadSettings,
     parseImportedSettingsPayload,
     resetSettings,
+    sanitizeProfile,
     saveSettings,
 } from '../storage/settings.js';
+import { applyI18n } from '../utils/i18n.js';
 
 const form = document.getElementById('settings-form');
+const profileSelect = document.getElementById('profile-select');
+const addProfileBtn = document.getElementById('add-profile-btn');
+const deleteProfileBtn = document.getElementById('delete-profile-btn');
+
 const baseUrlInput = document.getElementById('base-url');
 const webUiUrlInput = document.getElementById('web-ui-url');
 const apiPathPrefixInput = document.getElementById('api-path-prefix');
@@ -18,7 +24,10 @@ const apiKeyInput = document.getElementById('api-key');
 const toggleKeyBtn = document.getElementById('toggle-key');
 
 const displayNameInput = document.getElementById('display-name');
+const themeSelect = document.getElementById('theme-select');
+const languageSelect = document.getElementById('language-select');
 const pageSizeSelect = document.getElementById('page-size');
+const highlightTermsCheckbox = document.getElementById('highlight-terms');
 const defaultSortSelect = document.getElementById('default-sort');
 const defaultDirectionSelect = document.getElementById('default-direction');
 const autoLoadCheckbox = document.getElementById('auto-load');
@@ -30,6 +39,7 @@ const ownEmailInput = document.getElementById('own-email');
 const replyPrefixInput = document.getElementById('reply-prefix');
 const forwardPrefixInput = document.getElementById('forward-prefix');
 const includeQuoteCheckbox = document.getElementById('include-quote');
+const forwardAttachmentsCheckbox = document.getElementById('forward-attachments');
 
 const exportTemplateBtn = document.getElementById('export-template-btn');
 const exportFullBtn = document.getElementById('export-full-btn');
@@ -41,6 +51,9 @@ const testBtn = document.getElementById('test-btn');
 const statusBox = document.getElementById('status-box');
 const webLink = document.getElementById('mailarchiv-web-link');
 const httpSsoWarning = document.getElementById('http-sso-warning');
+
+let workingProfiles = [];
+let workingActiveProfileId = 'default';
 
 function showStatus(text, isError = false) {
     statusBox.textContent = text;
@@ -66,17 +79,61 @@ function updateWebLink() {
     }
 }
 
-function populateForm(settings) {
-    baseUrlInput.value = settings.baseUrl;
-    webUiUrlInput.value = settings.webUiUrl;
-    apiPathPrefixInput.value = settings.apiPathPrefix;
-    authHeaderNameInput.value = settings.authHeaderName;
-    authHeaderPrefixInput.value = settings.authHeaderPrefix;
-    timeoutSecondsInput.value = String(settings.timeoutSeconds);
-    apiKeyInput.value = settings.apiKey;
+function renderProfileOptions() {
+    profileSelect.innerHTML = '';
+    for (const p of workingProfiles) {
+        const opt = document.createElement('option');
+        opt.value = p.id;
+        opt.textContent = p.name || p.baseUrl || p.id;
+        opt.selected = p.id === workingActiveProfileId;
+        profileSelect.appendChild(opt);
+    }
+    deleteProfileBtn.disabled = workingProfiles.length <= 1;
+}
 
-    displayNameInput.value = settings.displayName;
+function writeActiveProfileFieldsFromForm() {
+    workingProfiles = workingProfiles.map((p) => (p.id === workingActiveProfileId ? sanitizeProfile({
+        ...p,
+        name: displayNameInput.value.trim() || p.name,
+        baseUrl: baseUrlInput.value.trim(),
+        webUiUrl: webUiUrlInput.value.trim(),
+        apiPathPrefix: apiPathPrefixInput.value.trim(),
+        authHeaderName: authHeaderNameInput.value.trim(),
+        authHeaderPrefix: authHeaderPrefixInput.value.trim(),
+        apiKey: apiKeyInput.value.trim(),
+    }) : p));
+}
+
+function loadProfileIntoForm(profile) {
+    if (!profile) return;
+    displayNameInput.value = profile.name || 'Mail-Archiver';
+    baseUrlInput.value = profile.baseUrl || '';
+    webUiUrlInput.value = profile.webUiUrl || '';
+    apiPathPrefixInput.value = profile.apiPathPrefix || '/api/v1';
+    authHeaderNameInput.value = profile.authHeaderName || 'Authorization';
+    authHeaderPrefixInput.value = profile.authHeaderPrefix ?? 'Bearer';
+    apiKeyInput.value = profile.apiKey || '';
+    updateWebLink();
+}
+
+function populateForm(settings) {
+    document.documentElement.setAttribute('data-theme', settings.theme || 'system');
+    applyI18n(document, settings.language);
+
+    workingProfiles = Array.isArray(settings.profiles) && settings.profiles.length > 0
+        ? settings.profiles.map((p, idx) => sanitizeProfile(p, idx + 1))
+        : [sanitizeProfile(settings, 1)];
+    workingActiveProfileId = settings.activeProfileId || workingProfiles[0].id;
+
+    renderProfileOptions();
+    const active = workingProfiles.find((p) => p.id === workingActiveProfileId) || workingProfiles[0];
+    loadProfileIntoForm(active);
+
+    timeoutSecondsInput.value = String(settings.timeoutSeconds);
+    themeSelect.value = settings.theme || 'system';
+    languageSelect.value = settings.language || 'auto';
     pageSizeSelect.value = String(settings.pageSize);
+    highlightTermsCheckbox.checked = settings.highlightSearchTerms !== false;
     defaultSortSelect.value = settings.defaultSort;
     defaultDirectionSelect.value = settings.defaultDirection;
     autoLoadCheckbox.checked = settings.autoLoadOnOpen;
@@ -88,21 +145,28 @@ function populateForm(settings) {
     replyPrefixInput.value = settings.replyPrefix;
     forwardPrefixInput.value = settings.forwardPrefix;
     includeQuoteCheckbox.checked = settings.includeQuoteOnReply;
-    updateWebLink();
+    forwardAttachmentsCheckbox.checked = settings.forwardWithAttachments !== false;
 }
 
 function collectFormValues() {
+    writeActiveProfileFieldsFromForm();
+    const active = workingProfiles.find((p) => p.id === workingActiveProfileId) || workingProfiles[0];
     return {
-        baseUrl: baseUrlInput.value.trim(),
-        webUiUrl: webUiUrlInput.value.trim(),
-        apiPathPrefix: apiPathPrefixInput.value.trim(),
-        authHeaderName: authHeaderNameInput.value.trim(),
-        authHeaderPrefix: authHeaderPrefixInput.value.trim(),
+        profiles: workingProfiles,
+        activeProfileId: workingActiveProfileId,
+        baseUrl: active.baseUrl,
+        webUiUrl: active.webUiUrl,
+        apiPathPrefix: active.apiPathPrefix,
+        authHeaderName: active.authHeaderName,
+        authHeaderPrefix: active.authHeaderPrefix,
+        apiKey: active.apiKey,
         timeoutSeconds: Number.parseInt(timeoutSecondsInput.value, 10) || 15,
-        apiKey: apiKeyInput.value.trim(),
 
-        displayName: displayNameInput.value.trim(),
+        displayName: active.name,
+        theme: themeSelect.value,
+        language: languageSelect.value,
         pageSize: Number.parseInt(pageSizeSelect.value, 10) || 25,
+        highlightSearchTerms: highlightTermsCheckbox.checked,
         defaultSort: defaultSortSelect.value,
         defaultDirection: defaultDirectionSelect.value,
         autoLoadOnOpen: autoLoadCheckbox.checked,
@@ -114,6 +178,7 @@ function collectFormValues() {
         replyPrefix: replyPrefixInput.value.trim(),
         forwardPrefix: forwardPrefixInput.value.trim(),
         includeQuoteOnReply: includeQuoteCheckbox.checked,
+        forwardWithAttachments: forwardAttachmentsCheckbox.checked,
     };
 }
 
@@ -130,8 +195,54 @@ async function init() {
     }
 }
 
+profileSelect.addEventListener('change', () => {
+    writeActiveProfileFieldsFromForm();
+    workingActiveProfileId = profileSelect.value;
+    const nextProfile = workingProfiles.find((p) => p.id === workingActiveProfileId);
+    loadProfileIntoForm(nextProfile);
+    renderProfileOptions();
+});
+
+addProfileBtn.addEventListener('click', () => {
+    writeActiveProfileFieldsFromForm();
+    const newId = `profile-${Date.now()}`;
+    const newProfile = sanitizeProfile({
+        id: newId,
+        name: `Archiv ${workingProfiles.length + 1}`,
+        baseUrl: '',
+        webUiUrl: '',
+        apiKey: '',
+    }, workingProfiles.length + 1);
+    workingProfiles.push(newProfile);
+    workingActiveProfileId = newId;
+    renderProfileOptions();
+    loadProfileIntoForm(newProfile);
+    showStatus('Neues Profil angelegt. Bitte URL & API-Key ausfüllen und speichern.');
+});
+
+deleteProfileBtn.addEventListener('click', () => {
+    if (workingProfiles.length <= 1) return;
+    workingProfiles = workingProfiles.filter((p) => p.id !== workingActiveProfileId);
+    workingActiveProfileId = workingProfiles[0].id;
+    renderProfileOptions();
+    loadProfileIntoForm(workingProfiles[0]);
+    showStatus('Profil entfernt. Zum Übernehmen auf „Einstellungen speichern“ klicken.');
+});
+
+themeSelect.addEventListener('change', () => {
+    document.documentElement.setAttribute('data-theme', themeSelect.value || 'system');
+});
+
+languageSelect.addEventListener('change', () => {
+    applyI18n(document, languageSelect.value);
+});
+
 baseUrlInput.addEventListener('input', updateWebLink);
 webUiUrlInput.addEventListener('input', updateWebLink);
+displayNameInput.addEventListener('input', () => {
+    writeActiveProfileFieldsFromForm();
+    renderProfileOptions();
+});
 
 toggleKeyBtn.addEventListener('click', () => {
     const isPassword = apiKeyInput.type === 'password';
@@ -174,9 +285,11 @@ importFileInput.addEventListener('change', async () => {
     try {
         const text = await file.text();
         const imported = parseImportedSettingsPayload(text);
-        // Bestehenden API-Key beibehalten, falls die importierte Vorlage keinen enthält
-        if (!imported.apiKey && apiKeyInput.value.trim()) {
-            imported.apiKey = apiKeyInput.value.trim();
+        // Bestehenden API-Key im aktiven Profil beibehalten, falls die importierte Vorlage keinen enthält
+        const existingKey = apiKeyInput.value.trim();
+        if (!imported.apiKey && existingKey) {
+            imported.apiKey = existingKey;
+            imported.profiles = imported.profiles.map((p) => (p.id === imported.activeProfileId ? { ...p, apiKey: existingKey } : p));
         }
         populateForm(imported);
         showStatus('Konfiguration geladen. Bitte prüfen und auf „Einstellungen speichern“ klicken.');

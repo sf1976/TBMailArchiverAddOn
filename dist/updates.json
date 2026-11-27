@@ -3,9 +3,9 @@
     "mail-archiver@thunderbird.addon": {
       "updates": [
         {
-          "version": "2.3.0",
+          "version": "2.4.0",
           "update_link": "https://raw.githubusercontent.com/sf1976/TBMailArchiverAddOn/main/dist/mail-archiver-thunderbird.xpi",
-          "update_hash": "sha256:a70df8e049a8e6a5ab424aaca97a6c11dfd9191778dc87eab7eca7d178c9d6c9",
+          "update_hash": "sha256:04309080cc3a12cc27f79a1f3fff55018bfe9caafaf2223d3ea94dc8e5c2171d",
           "applications": {
             "gecko": {
               "strict_min_version": "128.0"

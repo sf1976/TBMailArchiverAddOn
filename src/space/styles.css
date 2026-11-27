@@ -2,6 +2,7 @@
     --bg: #f3f6fb;
     --surface: #ffffff;
     --surface-soft: #f8fafd;
+    --toolbar-bg: linear-gradient(135deg, #ffffff 0%, #f1f6ff 100%);
     --border: #d7e1ef;
     --text: #0f172a;
     --muted: #475569;
@@ -12,6 +13,66 @@
     --badge-out: #e0f2fe;
     --warn-bg: #fef3c7;
     --warn-border: #fcd34d;
+    --hl-bg: #fef08a;
+    --hl-text: #000000;
+}
+
+:root[data-theme="dark"] {
+    --bg: #0f172a;
+    --surface: #1e293b;
+    --surface-soft: #162032;
+    --toolbar-bg: linear-gradient(135deg, #1e293b 0%, #172554 100%);
+    --border: #334155;
+    --text: #f1f5f9;
+    --muted: #94a3b8;
+    --primary: #3b82f6;
+    --primary-hover: #2563eb;
+    --primary-lt: #1e3a5f;
+    --badge-in: #14532d;
+    --badge-out: #0c4a6e;
+    --warn-bg: #451a03;
+    --warn-border: #b45309;
+    --hl-bg: #fde047;
+    --hl-text: #000000;
+}
+
+@media (prefers-color-scheme: dark) {
+    :root[data-theme="system"] {
+        --bg: #0f172a;
+        --surface: #1e293b;
+        --surface-soft: #162032;
+        --toolbar-bg: linear-gradient(135deg, #1e293b 0%, #172554 100%);
+        --border: #334155;
+        --text: #f1f5f9;
+        --muted: #94a3b8;
+        --primary: #3b82f6;
+        --primary-hover: #2563eb;
+        --primary-lt: #1e3a5f;
+        --badge-in: #14532d;
+        --badge-out: #0c4a6e;
+        --warn-bg: #451a03;
+        --warn-border: #b45309;
+        --hl-bg: #fde047;
+        --hl-text: #000000;
+    }
+}
+
+mark.ma-hl {
+    background: var(--hl-bg);
+    color: var(--hl-text);
+    padding: 0 2px;
+    border-radius: 2px;
+}
+
+.profile-select {
+    padding: 5px 8px;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    background: var(--surface);
+    color: var(--text);
+    font-size: 12px;
+    font-weight: 600;
+    max-width: 170px;
 }
 
 * {
@@ -40,7 +101,7 @@ html, body {
     align-items: center;
     gap: 14px;
     padding: 10px 16px;
-    background: linear-gradient(135deg, #ffffff 0%, #f1f6ff 100%);
+    background: var(--toolbar-bg);
     border-bottom: 1px solid var(--border);
     flex-shrink: 0;
 }
@@ -83,7 +144,7 @@ html, body {
     border: 1px solid var(--border);
     border-radius: 8px;
     font-size: 13.5px;
-    background: #fff;
+    background: var(--surface);
     color: var(--text);
 }
 
@@ -105,8 +166,8 @@ html, body {
     padding: 3px 8px;
     border-radius: 999px;
     background: var(--primary-lt);
-    color: #000;
-    border: 1px solid #c7dafc;
+    color: var(--text);
+    border: 1px solid var(--border);
 }
 
 .quickbar {
@@ -115,7 +176,7 @@ html, body {
     flex-wrap: wrap;
     gap: 6px;
     padding: 6px 16px;
-    background: #ffffff;
+    background: var(--surface);
     border-bottom: 1px solid var(--border);
     flex-shrink: 0;
 }

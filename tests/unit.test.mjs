@@ -26,6 +26,14 @@ import {
     matchesSearchQuery,
 } from '../src/utils/search-query.js';
 
+import {
+    extractHighlightTerms,
+} from '../src/utils/highlight.js';
+
+import {
+    t,
+} from '../src/utils/i18n.js';
+
 test('buildSearchQueryString baut saubere Parameter für /api/v1/emails', () => {
     const qs = buildSearchQueryString({
         q: '  from:kunde@example.com Rechnung  ',
@@ -291,4 +299,33 @@ test('MailArchiverClient.searchMessages unterstützt hasAttachmentsOnly Filter',
     assert.equal(res.refined, true);
     assert.equal(res.totalItems, 1);
     assert.equal(res.items[0].id, '11');
+});
+
+test('extractHighlightTerms extrahiert positive Phrasen & Begriffe ohne Ausschlüsse', () => {
+    const terms = extractHighlightTerms('"Sicherung 5x20" Angebot -Newsletter -from:noreply@example.com');
+    assert.deepEqual(terms, ['Sicherung 5x20', 'Angebot']);
+});
+
+test('Mehrere Archiv-Profile werden sauber verwaltet und beim Vorlagen-Export bereinigt', () => {
+    const settings = sanitizeSettings({
+        activeProfileId: 'p2',
+        profiles: [
+            { id: 'p1', name: 'Firma A', baseUrl: 'https://a.example.com', apiKey: 'ma_secret_a' },
+            { id: 'p2', name: 'Firma B', baseUrl: 'https://b.example.com', apiKey: 'ma_secret_b' },
+        ],
+    });
+    assert.equal(settings.baseUrl, 'https://b.example.com');
+    assert.equal(settings.displayName, 'Firma B');
+    assert.equal(settings.profiles.length, 2);
+
+    const exported = exportSettingsPayload(settings, { includeApiKey: false });
+    assert.equal(exported.settings.apiKey, '');
+    assert.equal(exported.settings.profiles[0].apiKey, '');
+    assert.equal(exported.settings.profiles[1].apiKey, '');
+});
+
+test('i18n liefert deutsche und englische Übersetzungen', () => {
+    assert.equal(t('btnPrint', 'de'), 'Drucken');
+    assert.equal(t('btnPrint', 'en'), 'Print');
+    assert.equal(t('searchBtn', 'en'), 'Search');
 });

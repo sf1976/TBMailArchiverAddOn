@@ -1,6 +1,8 @@
 import { MailArchiverClient } from '../api/mailarchiver-client.js';
-import { loadSettings } from '../storage/settings.js';
+import { loadSettings, saveSettings } from '../storage/settings.js';
 import { extractSender, parseAddressList } from '../utils/compose-helper.js';
+import { extractHighlightTerms, highlightHtmlString, renderHighlightedText } from '../utils/highlight.js';
+import { applyI18n, t } from '../utils/i18n.js';
 
 const state = {
     settings: null,
@@ -35,6 +37,8 @@ const els = {
     filterEndDate: document.getElementById('filter-end-date'),
     filterSort: document.getElementById('filter-sort'),
     openSettingsBtn: document.getElementById('open-settings-btn'),
+    profileSwitcher: document.getElementById('profile-switcher'),
+    themeToggleBtn: document.getElementById('theme-toggle-btn'),
     addonVersion: document.getElementById('addon-version'),
     chipRange7d: document.getElementById('chip-range-7d'),
     chipRange30d: document.getElementById('chip-range-30d'),
@@ -70,8 +74,10 @@ const els = {
     btnForward: document.getElementById('btn-forward'),
     btnSearchSender: document.getElementById('btn-search-sender'),
     btnCopySender: document.getElementById('btn-copy-sender'),
+    btnPrint: document.getElementById('btn-print'),
     btnToggleView: document.getElementById('btn-toggle-view'),
     btnDownloadEml: document.getElementById('btn-download-eml'),
+    printFrame: document.getElementById('print-frame'),
 };
 
 let toastTimer = null;
@@ -117,7 +123,37 @@ function openSettings() {
     });
 }
 
+function applyTheme(theme = 'system') {
+    document.documentElement.setAttribute('data-theme', theme || 'system');
+    if (els.themeToggleBtn) {
+        const icon = theme === 'dark' ? '🌙' : (theme === 'light' ? '☀️' : '🌗');
+        els.themeToggleBtn.textContent = icon;
+        els.themeToggleBtn.title = `Design: ${theme} (Klick zum Wechseln)`;
+    }
+}
+
+function renderProfileSwitcher(settings) {
+    if (!els.profileSwitcher) return;
+    const profiles = Array.isArray(settings.profiles) ? settings.profiles : [];
+    if (profiles.length <= 1) {
+        els.profileSwitcher.classList.add('hidden');
+        return;
+    }
+    els.profileSwitcher.classList.remove('hidden');
+    els.profileSwitcher.innerHTML = '';
+    for (const p of profiles) {
+        const opt = document.createElement('option');
+        opt.value = p.id;
+        opt.textContent = p.name || p.baseUrl || p.id;
+        opt.selected = p.id === settings.activeProfileId;
+        els.profileSwitcher.appendChild(opt);
+    }
+}
+
 function applyDisplayPreferences(settings) {
+    applyTheme(settings.theme);
+    applyI18n(document, settings.language);
+    renderProfileSwitcher(settings);
     const title = settings.displayName || 'Mail-Archiver';
     document.title = title;
     if (els.brandTitle) {
@@ -211,6 +247,10 @@ function renderList() {
         return;
     }
 
+    const hlTerms = state.settings?.highlightSearchTerms !== false
+        ? extractHighlightTerms(els.searchInput.value)
+        : [];
+
     for (const item of state.items) {
         const sender = extractSender(item);
         const btn = document.createElement('button');
@@ -222,7 +262,7 @@ function renderList() {
         top.className = 'msg-row-top';
         const senderEl = document.createElement('span');
         senderEl.className = 'msg-sender';
-        senderEl.textContent = sender.name || sender.email || 'Unbekannter Absender';
+        renderHighlightedText(senderEl, sender.name || sender.email || 'Unbekannter Absender', hlTerms);
         const dateEl = document.createElement('span');
         dateEl.className = 'msg-date';
         dateEl.textContent = formatShortDate(item.sentDate || item.receivedDate);
@@ -230,7 +270,7 @@ function renderList() {
 
         const subjectEl = document.createElement('div');
         subjectEl.className = 'msg-subject';
-        subjectEl.textContent = item.subject || '(Kein Betreff)';
+        renderHighlightedText(subjectEl, item.subject || '(Kein Betreff)', hlTerms);
 
         const meta = document.createElement('div');
         meta.className = 'msg-meta';
@@ -335,21 +375,30 @@ function renderMessageDetail(msg) {
         : state.settings?.preferPlainText === true;
     const hasHtml = Boolean(msg.htmlBody && String(msg.htmlBody).trim() !== '');
     const hasText = Boolean(msg.textBody && String(msg.textBody).trim() !== '');
+    const hlTerms = state.settings?.highlightSearchTerms !== false
+        ? extractHighlightTerms(els.searchInput.value)
+        : [];
+
+    renderHighlightedText(els.detailSubject, msg.subject || '(Kein Betreff)', hlTerms);
 
     if (els.btnToggleView) {
         els.btnToggleView.disabled = !(hasHtml && hasText);
-        els.btnToggleView.textContent = (hasHtml && !(preferPlain && hasText)) ? 'Als Text' : 'Als HTML';
+        els.btnToggleView.textContent = (hasHtml && !(preferPlain && hasText))
+            ? t('btnAsText', state.settings?.language)
+            : t('btnAsHtml', state.settings?.language);
     }
 
     if (hasHtml && !(preferPlain && hasText)) {
         els.detailTextBody.classList.add('hidden');
         els.detailHtmlFrame.classList.remove('hidden');
-        els.detailHtmlFrame.srcdoc = String(msg.htmlBody);
+        els.detailHtmlFrame.srcdoc = hlTerms.length > 0
+            ? highlightHtmlString(String(msg.htmlBody), hlTerms)
+            : String(msg.htmlBody);
     } else {
         els.detailHtmlFrame.classList.add('hidden');
         els.detailHtmlFrame.srcdoc = '';
         els.detailTextBody.classList.remove('hidden');
-        els.detailTextBody.textContent = msg.textBody || '(Kein Nachrichteninhalt vorhanden)';
+        renderHighlightedText(els.detailTextBody, msg.textBody || '(Kein Nachrichteninhalt vorhanden)', hlTerms);
     }
 }
 
@@ -394,15 +443,77 @@ async function triggerAttachmentDownload(messageId, attachmentId, filename) {
 
 async function openCompose(mode) {
     if (!state.selectedMessage) return;
+    const hasAtts = Array.isArray(state.selectedMessage.attachments) && state.selectedMessage.attachments.length > 0;
+    if (mode === 'forward' && hasAtts && state.settings?.forwardWithAttachments !== false) {
+        showToast(`Lade ${state.selectedMessage.attachments.length} Anhang/Anhänge für Weiterleitung…`);
+    }
     try {
-        await browser.runtime.sendMessage({
+        const res = await browser.runtime.sendMessage({
             type: 'MAILARCHIV_COMPOSE',
             mode,
             mail: state.selectedMessage,
         });
+        if (mode === 'forward' && res?.attachedCount > 0) {
+            showToast(`Weiterleitung geöffnet (${res.attachedCount} Anhang/Anhänge übernommen).`);
+        }
     } catch (err) {
         showToast('Verfassen-Fenster konnte nicht geöffnet werden: ' + (err?.message || ''));
     }
+}
+
+function escapeHtmlForPrint(str) {
+    return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+}
+
+function printSelectedMessage() {
+    const msg = state.selectedMessage;
+    if (!msg || !els.printFrame) return;
+    const sender = extractSender(msg).formatted || '–';
+    const toText = parseAddressList(msg.to).map((a) => a.formatted).join(', ') || '–';
+    const ccText = parseAddressList(msg.cc).map((a) => a.formatted).join(', ');
+    const dateText = formatLongDate(msg.sentDate || msg.receivedDate);
+    const attNames = (Array.isArray(msg.attachments) ? msg.attachments : [])
+        .map((a) => a.fileName || a.filename || a.name)
+        .filter(Boolean);
+    const bodyHtml = msg.htmlBody && String(msg.htmlBody).trim() !== ''
+        ? String(msg.htmlBody)
+        : `<pre style="white-space:pre-wrap;font-family:sans-serif;font-size:13px;">${escapeHtmlForPrint(msg.textBody || '')}</pre>`;
+
+    const docHtml = `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${escapeHtmlForPrint(msg.subject || 'Mail-Archiver')}</title>
+<style>
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:#111;margin:20px;font-size:13px;}
+.hdr{border-bottom:2px solid #cbd5e1;padding-bottom:12px;margin-bottom:16px;}
+.hdr h1{font-size:18px;margin:0 0 8px;}
+.hdr table{border-collapse:collapse;font-size:12.5px;}
+.hdr td{padding:2px 8px 2px 0;vertical-align:top;}
+.hdr td.lbl{font-weight:700;color:#475569;white-space:nowrap;}
+</style></head><body>
+<div class="hdr">
+<h1>${escapeHtmlForPrint(msg.subject || '(Kein Betreff)')}</h1>
+<table>
+<tr><td class="lbl">Von:</td><td>${escapeHtmlForPrint(sender)}</td></tr>
+<tr><td class="lbl">An:</td><td>${escapeHtmlForPrint(toText)}</td></tr>
+${ccText ? `<tr><td class="lbl">CC:</td><td>${escapeHtmlForPrint(ccText)}</td></tr>` : ''}
+<tr><td class="lbl">Datum:</td><td>${escapeHtmlForPrint(dateText)}</td></tr>
+${msg.folder ? `<tr><td class="lbl">Ordner:</td><td>${escapeHtmlForPrint(msg.folder)}</td></tr>` : ''}
+${attNames.length ? `<tr><td class="lbl">Anhänge:</td><td>${escapeHtmlForPrint(attNames.join(', '))}</td></tr>` : ''}
+</table></div>
+<div class="body">${bodyHtml}</div>
+</body></html>`;
+
+    els.printFrame.onload = () => {
+        try {
+            els.printFrame.contentWindow?.focus();
+            els.printFrame.contentWindow?.print();
+        } catch (err) {
+            showToast('Drucken fehlgeschlagen: ' + (err?.message || ''));
+        }
+    };
+    els.printFrame.srcdoc = docHtml;
 }
 
 // Event-Listener
@@ -553,6 +664,28 @@ els.btnToggleView?.addEventListener('click', () => {
     renderMessageDetail(state.selectedMessage);
 });
 
+els.btnPrint?.addEventListener('click', printSelectedMessage);
+
+els.themeToggleBtn?.addEventListener('click', async () => {
+    const order = ['system', 'light', 'dark'];
+    const current = state.settings?.theme || 'system';
+    const nextTheme = order[(order.indexOf(current) + 1) % order.length];
+    state.settings = await saveSettings({ theme: nextTheme });
+    applyTheme(nextTheme);
+});
+
+els.profileSwitcher?.addEventListener('change', async () => {
+    const targetId = els.profileSwitcher.value;
+    if (!targetId) return;
+    state.selectedId = null;
+    state.selectedMessage = null;
+    els.detailContent.classList.add('hidden');
+    els.detailEmpty.classList.remove('hidden');
+    await saveSettings({ activeProfileId: targetId });
+    const ok = await initClient();
+    if (ok) runSearch(1);
+});
+
 for (const ctrl of [els.filterAccount, els.filterDirection, els.filterStartDate, els.filterEndDate, els.filterSort]) {
     ctrl.addEventListener('change', () => runSearch(1));
 }
@@ -640,13 +773,14 @@ browser.storage.onChanged.addListener(async (changes, area) => {
     const relevant = [
         'apiKey', 'baseUrl', 'apiPathPrefix', 'authHeaderName', 'authHeaderPrefix',
         'timeoutSeconds', 'pageSize', 'displayName', 'defaultSort', 'defaultDirection',
-        'preferPlainText', 'advancedSearch', 'maxRefineItems',
+        'preferPlainText', 'advancedSearch', 'maxRefineItems', 'theme', 'language',
+        'highlightSearchTerms', 'profiles', 'activeProfileId', 'forwardWithAttachments',
     ];
     if (relevant.some((key) => key in changes)) {
         const ok = await initClient();
-        if (ok && (changes.apiKey || changes.baseUrl || changes.apiPathPrefix || changes.pageSize || changes.defaultSort || changes.defaultDirection || changes.advancedSearch || changes.maxRefineItems)) {
+        if (ok && (changes.apiKey || changes.baseUrl || changes.apiPathPrefix || changes.pageSize || changes.defaultSort || changes.defaultDirection || changes.advancedSearch || changes.maxRefineItems || changes.activeProfileId || changes.profiles)) {
             runSearch(1);
-        } else if (state.selectedMessage && changes.preferPlainText) {
+        } else if (state.selectedMessage && (changes.preferPlainText || changes.highlightSearchTerms || changes.language)) {
             renderMessageDetail(state.selectedMessage);
         }
     }

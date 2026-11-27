@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Mail-Archiver",
   "short_name": "Mail-Archiver",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "description": "Universelle Thunderbird-Erweiterung für Mail-Archiver-Instanzen (s1t5/mail-archiver): frei konfigurierbare Server-URL, Volltextsuche, Vorschau, Anhänge, .eml-Download und direkte Absender-Übernahme.",
   "author": "Mail-Archiver Extension",
   "browser_specific_settings": {
@@ -22,7 +22,8 @@
     "storage",
     "compose",
     "messagesRead",
-    "tabs"
+    "tabs",
+    "menus"
   ],
   "host_permissions": [
     "https://*/*",

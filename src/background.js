@@ -1,7 +1,12 @@
 import { parseAddress, buildComposeDetails } from './utils/compose-helper.js';
 import { loadSettings } from './storage/settings.js';
+import { MailArchiverClient } from './api/mailarchiver-client.js';
+import { t } from './utils/i18n.js';
 
 const SPACE_NAME = 'mailArchiverSpace';
+const CTX_SEARCH_SELECTION = 'mailarchiver-search-selection';
+const CTX_SEARCH_SENDER = 'mailarchiver-search-sender';
+const MAX_FORWARD_ATTACHMENT_BYTES = 25 * 1024 * 1024; // 25 MB Sicherheitsgrenze pro Anhang
 
 let spaceInitPromise = null;
 
@@ -48,6 +53,28 @@ async function ensureMailArchivSpace() {
     return spaceInitPromise;
 }
 
+async function ensureContextMenus() {
+    if (!browser.menus || typeof browser.menus.create !== 'function') {
+        return;
+    }
+    try {
+        const settings = await loadSettings();
+        await browser.menus.removeAll();
+        browser.menus.create({
+            id: CTX_SEARCH_SELECTION,
+            title: t('ctxSearchSelection', settings.language),
+            contexts: ['selection'],
+        });
+        browser.menus.create({
+            id: CTX_SEARCH_SENDER,
+            title: t('ctxSearchSender', settings.language),
+            contexts: ['message_list'],
+        });
+    } catch (err) {
+        console.warn('Mail-Archiver ContextMenus:', err);
+    }
+}
+
 async function openMailArchivWithQuery(queryText = '') {
     const space = await ensureMailArchivSpace();
     if (queryText) {
@@ -77,19 +104,48 @@ async function openMailArchivWithQuery(queryText = '') {
 
 browser.runtime.onInstalled.addListener(() => {
     ensureMailArchivSpace().catch((err) => console.error('Mail-Archiver Space-Init:', err));
+    ensureContextMenus();
 });
 
 browser.runtime.onStartup.addListener(() => {
     ensureMailArchivSpace().catch((err) => console.error('Mail-Archiver Space-Startup:', err));
+    ensureContextMenus();
 });
 
 browser.storage.onChanged.addListener((changes, area) => {
-    if (area === 'local' && changes.displayName) {
+    if (area === 'local' && (changes.displayName || changes.activeProfileId || changes.profiles)) {
         ensureMailArchivSpace().catch(() => {});
+    }
+    if (area === 'local' && changes.language) {
+        ensureContextMenus();
     }
 });
 
 ensureMailArchivSpace().catch((err) => console.error('Mail-Archiver Space:', err));
+ensureContextMenus();
+
+// Rechtsklick-Kontextmenü (markierter Text & Nachrichtenliste)
+if (browser.menus && browser.menus.onClicked) {
+    browser.menus.onClicked.addListener(async (info) => {
+        try {
+            if (info.menuItemId === CTX_SEARCH_SELECTION) {
+                const raw = String(info.selectionText || '').trim();
+                if (!raw) return;
+                const query = /\s/.test(raw) ? `"${raw.replace(/"/g, '')}"` : raw;
+                await openMailArchivWithQuery(query);
+                return;
+            }
+            if (info.menuItemId === CTX_SEARCH_SENDER) {
+                const firstMsg = info.selectedMessages?.messages?.[0];
+                const sender = parseAddress(firstMsg?.author || '');
+                const query = sender.email ? `from:${sender.email}` : (sender.name || '');
+                await openMailArchivWithQuery(query);
+            }
+        } catch (err) {
+            console.error('Kontextmenü-Suche fehlgeschlagen:', err);
+        }
+    });
+}
 
 // Button in einer geöffneten Thunderbird-Nachricht: sucht alle archivierten Mails des Absenders
 if (browser.messageDisplayAction && browser.messageDisplayAction.onClicked) {
@@ -104,6 +160,40 @@ if (browser.messageDisplayAction && browser.messageDisplayAction.onClicked) {
             await openMailArchivWithQuery('');
         }
     });
+}
+
+async function fetchForwardAttachments(mail, settings) {
+    const rawAttachments = Array.isArray(mail?.attachments) ? mail.attachments : [];
+    if (!mail?.id || rawAttachments.length === 0 || !settings.baseUrl || !settings.apiKey) {
+        return [];
+    }
+
+    const client = new MailArchiverClient({
+        baseUrl: settings.baseUrl,
+        apiPathPrefix: settings.apiPathPrefix,
+        authHeaderName: settings.authHeaderName,
+        authHeaderPrefix: settings.authHeaderPrefix,
+        apiKey: settings.apiKey,
+        timeoutMs: (settings.timeoutSeconds || 15) * 1000,
+        fetchImpl: globalThis.fetch.bind(globalThis),
+    });
+
+    const composeAttachments = [];
+    for (const att of rawAttachments) {
+        if (!att?.id) continue;
+        try {
+            const blob = await client.downloadAttachmentBlob(mail.id, att.id);
+            if (!blob || blob.size > MAX_FORWARD_ATTACHMENT_BYTES) {
+                continue;
+            }
+            const fileName = att.fileName || att.filename || att.name || `attachment-${att.id}`;
+            const file = new File([blob], fileName, { type: blob.type || 'application/octet-stream' });
+            composeAttachments.push({ file, name: fileName });
+        } catch (err) {
+            console.warn('Anhang für Weiterleitung übersprungen:', att?.fileName || att?.id, err);
+        }
+    }
+    return composeAttachments;
 }
 
 // Nachrichten-Handler für API-Requests (umgeht UI-CORS-Restriktionen), Compose-Aktionen und Einstellungen
@@ -160,14 +250,25 @@ browser.runtime.onMessage.addListener((message) => {
     if (message.type === 'MAILARCHIV_COMPOSE') {
         return (async () => {
             const settings = await loadSettings();
-            const details = buildComposeDetails(message.mail, message.mode || 'new_to_sender', {
+            const mode = message.mode || 'new_to_sender';
+            const details = buildComposeDetails(message.mail, mode, {
                 includeQuote: settings.includeQuoteOnReply,
                 excludeEmail: settings.ownEmail,
                 replyPrefix: settings.replyPrefix,
                 forwardPrefix: settings.forwardPrefix,
             });
+
+            let attachedCount = 0;
+            if (mode === 'forward' && settings.forwardWithAttachments !== false) {
+                const attachments = await fetchForwardAttachments(message.mail, settings);
+                if (attachments.length > 0) {
+                    details.attachments = attachments;
+                    attachedCount = attachments.length;
+                }
+            }
+
             await browser.compose.beginNew(null, details);
-            return { ok: true };
+            return { ok: true, attachedCount };
         })();
     }
 

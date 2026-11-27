@@ -21,28 +21,31 @@
                 <input
                     type="search"
                     id="search-input"
+                    data-i18n-placeholder="searchPlaceholder"
                     placeholder='Suchen: Begriff, "exakte Phrase", -ausschließen, from:absender@example.com …'
                     title='Suchtipps: "Begriff Begriff" = exakte Phrase | -Begriff oder -"Phrase" = ausschließen | from:, -from:, to:, subject:, -subject:'
                     aria-label="Im Mail-Archiver suchen"
                 >
-                <button type="submit" class="btn btn-primary" id="search-submit">Suchen</button>
-                <button type="button" class="btn btn-ghost" id="toggle-filters" aria-expanded="false">Filter</button>
-                <button type="button" class="btn btn-ghost" id="reset-filters" title="Suche und Filter zurücksetzen">Zurücksetzen</button>
+                <button type="submit" class="btn btn-primary" id="search-submit" data-i18n="searchBtn">Suchen</button>
+                <button type="button" class="btn btn-ghost" id="toggle-filters" aria-expanded="false" data-i18n="filterBtn">Filter</button>
+                <button type="button" class="btn btn-ghost" id="reset-filters" data-i18n="resetBtn" title="Suche und Filter zurücksetzen">Zurücksetzen</button>
             </form>
 
             <div class="toolbar-right">
+                <select id="profile-switcher" class="profile-select hidden" aria-label="Archiv-Profil wechseln" title="Archiv-Profil wechseln"></select>
+                <button type="button" class="btn btn-ghost btn-sm" id="theme-toggle-btn" title="Design wechseln (Hell / Dunkel / System)">🌗</button>
                 <span class="version-pill" id="addon-version" title="Installierte Version"></span>
-                <button type="button" class="btn btn-ghost" id="open-settings-btn" title="Einstellungen öffnen">Einstellungen</button>
+                <button type="button" class="btn btn-ghost" id="open-settings-btn" data-i18n="settingsBtn" title="Einstellungen öffnen">Einstellungen</button>
             </div>
         </header>
 
         <div class="quickbar" aria-label="Schnellfilter und gespeicherte Suchen">
-            <button type="button" class="chip" id="chip-range-7d" data-range="7d">Letzte 7 Tage</button>
-            <button type="button" class="chip" id="chip-range-30d" data-range="30d">Letzte 30 Tage</button>
-            <button type="button" class="chip" id="chip-range-year" data-range="year">Dieses Jahr</button>
-            <button type="button" class="chip" id="chip-has-attachments" aria-pressed="false">📎 Nur mit Anhang</button>
+            <button type="button" class="chip" id="chip-range-7d" data-range="7d" data-i18n="range7d">Letzte 7 Tage</button>
+            <button type="button" class="chip" id="chip-range-30d" data-range="30d" data-i18n="range30d">Letzte 30 Tage</button>
+            <button type="button" class="chip" id="chip-range-year" data-range="year" data-i18n="rangeYear">Dieses Jahr</button>
+            <button type="button" class="chip" id="chip-has-attachments" aria-pressed="false" data-i18n="onlyAttachments">📎 Nur mit Anhang</button>
             <span class="quickbar-sep" aria-hidden="true"></span>
-            <button type="button" class="chip" id="chip-save-search" title="Aktuelle Suche und Filter als Favorit speichern">★ Suche merken</button>
+            <button type="button" class="chip" id="chip-save-search" data-i18n="saveSearch" title="Aktuelle Suche und Filter als Favorit speichern">★ Suche merken</button>
             <div id="saved-searches-list" class="saved-searches-list"></div>
         </div>
 
@@ -121,29 +124,32 @@
 
                 <div id="detail-content" class="detail-content hidden">
                     <div class="detail-actions">
-                        <button type="button" class="btn btn-primary" id="btn-new-to-sender" title="Neue E-Mail an diesen Absender verfassen">
+                        <button type="button" class="btn btn-primary" id="btn-new-to-sender" data-i18n="btnNewToSender" title="Neue E-Mail an diesen Absender verfassen">
                             Neue E-Mail an Absender
                         </button>
-                        <button type="button" class="btn btn-secondary" id="btn-reply" title="Auf diese E-Mail antworten">
+                        <button type="button" class="btn btn-secondary" id="btn-reply" data-i18n="btnReply" title="Auf diese E-Mail antworten">
                             Antworten
                         </button>
-                        <button type="button" class="btn btn-secondary" id="btn-reply-all" title="Allen Empfängern antworten">
+                        <button type="button" class="btn btn-secondary" id="btn-reply-all" data-i18n="btnReplyAll" title="Allen Empfängern antworten">
                             Allen antworten
                         </button>
-                        <button type="button" class="btn btn-secondary" id="btn-forward" title="Diese E-Mail weiterleiten">
+                        <button type="button" class="btn btn-secondary" id="btn-forward" data-i18n="btnForward" title="Diese E-Mail inkl. Anhängen weiterleiten">
                             Weiterleiten
                         </button>
                         <div class="actions-spacer"></div>
-                        <button type="button" class="btn btn-ghost btn-sm" id="btn-search-sender" title="Alle archivierten Mails dieses Absenders anzeigen">
+                        <button type="button" class="btn btn-ghost btn-sm" id="btn-search-sender" data-i18n="btnSearchSender" title="Alle archivierten Mails dieses Absenders anzeigen">
                             Alle Mails vom Absender
                         </button>
-                        <button type="button" class="btn btn-ghost btn-sm" id="btn-copy-sender" title="Absender-Adresse kopieren">
+                        <button type="button" class="btn btn-ghost btn-sm" id="btn-copy-sender" data-i18n="btnCopySender" title="Absender-Adresse kopieren">
                             Absender kopieren
+                        </button>
+                        <button type="button" class="btn btn-ghost btn-sm" id="btn-print" data-i18n="btnPrint" title="E-Mail sauber drucken oder als PDF speichern">
+                            Drucken
                         </button>
                         <button type="button" class="btn btn-ghost btn-sm" id="btn-toggle-view" title="Zwischen HTML- und Nur-Text-Ansicht umschalten">
                             HTML / Text
                         </button>
-                        <button type="button" class="btn btn-ghost btn-sm" id="btn-download-eml" title="Original-E-Mail als .eml herunterladen">
+                        <button type="button" class="btn btn-ghost btn-sm" id="btn-download-eml" data-i18n="btnEml" title="Original-E-Mail als .eml herunterladen">
                             .eml laden
                         </button>
                     </div>
@@ -188,6 +194,7 @@
         </main>
     </div>
 
+    <iframe id="print-frame" class="hidden" title="Druckvorschau"></iframe>
     <script type="module" src="app.js"></script>
 </body>
 </html>

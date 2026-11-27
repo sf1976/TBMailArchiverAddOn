@@ -4,7 +4,7 @@ Universal, self-hostable **Thunderbird MailExtension** (Thunderbird 128 ESR+) fo
 
 ## Direct Download (with Automatic HTTPS Updates)
 
-- **Latest XPI (`v2.3.0`):** [mail-archiver-thunderbird.xpi](https://raw.githubusercontent.com/sf1976/TBMailArchiverAddOn/main/dist/mail-archiver-thunderbird.xpi)
+- **Latest XPI (`v2.4.0`):** [mail-archiver-thunderbird.xpi](https://raw.githubusercontent.com/sf1976/TBMailArchiverAddOn/main/dist/mail-archiver-thunderbird.xpi)
 - **Auto-Update Manifest:** [`dist/updates.json`](https://raw.githubusercontent.com/sf1976/TBMailArchiverAddOn/main/dist/updates.json)
 
 Once installed, Thunderbird automatically checks `dist/updates.json` over GitHub HTTPS and updates the add-on while keeping all user settings intact.
