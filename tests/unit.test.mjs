@@ -266,3 +266,29 @@ test('MailArchiverClient.searchMessages filtert -Begriff und "exakte Phrase" zuv
     assert.ok(!calledUrls[0].includes('-Storno'));
     assert.ok(calledUrls[0].includes('Sicherung+5x20') || calledUrls[0].includes('Sicherung%205x20'));
 });
+
+test('MailArchiverClient.searchMessages unterstützt hasAttachmentsOnly Filter', async () => {
+    const mockFetch = async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({
+            items: [
+                { id: '10', subject: 'Ohne Anhang', hasAttachments: false },
+                { id: '11', subject: 'Mit PDF', hasAttachments: true },
+            ],
+            page: 1,
+            pageSize: 100,
+            totalItems: 2,
+            totalPages: 1,
+        }),
+    });
+    const client = new MailArchiverClient({
+        baseUrl: 'https://archiv.example.org',
+        apiKey: 'ma_secret',
+        fetchImpl: mockFetch,
+    });
+    const res = await client.searchMessages({ hasAttachmentsOnly: true, page: 1, pageSize: 25 });
+    assert.equal(res.refined, true);
+    assert.equal(res.totalItems, 1);
+    assert.equal(res.items[0].id, '11');
+});

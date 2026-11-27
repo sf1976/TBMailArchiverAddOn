@@ -11,6 +11,10 @@ const state = {
     totalItems: 0,
     refined: false,
     scannedTotal: 0,
+    hasAttachmentsOnly: false,
+    activeRange: '',
+    forceViewMode: null, // null | 'html' | 'text'
+    savedSearches: [],
     selectedId: null,
     selectedMessage: null,
     searchAbort: null,
@@ -31,6 +35,13 @@ const els = {
     filterEndDate: document.getElementById('filter-end-date'),
     filterSort: document.getElementById('filter-sort'),
     openSettingsBtn: document.getElementById('open-settings-btn'),
+    addonVersion: document.getElementById('addon-version'),
+    chipRange7d: document.getElementById('chip-range-7d'),
+    chipRange30d: document.getElementById('chip-range-30d'),
+    chipRangeYear: document.getElementById('chip-range-year'),
+    chipHasAttachments: document.getElementById('chip-has-attachments'),
+    chipSaveSearch: document.getElementById('chip-save-search'),
+    savedSearchesList: document.getElementById('saved-searches-list'),
     bannerSettingsBtn: document.getElementById('banner-settings-btn'),
     setupBanner: document.getElementById('setup-banner'),
     setupBannerText: document.getElementById('setup-banner-text'),
@@ -59,6 +70,7 @@ const els = {
     btnForward: document.getElementById('btn-forward'),
     btnSearchSender: document.getElementById('btn-search-sender'),
     btnCopySender: document.getElementById('btn-copy-sender'),
+    btnToggleView: document.getElementById('btn-toggle-view'),
     btnDownloadEml: document.getElementById('btn-download-eml'),
 };
 
@@ -178,6 +190,7 @@ function currentSearchParams(page = 1) {
         pageSize: state.settings?.pageSize || 25,
         advancedSearch: state.settings?.advancedSearch !== false,
         maxRefineItems: state.settings?.maxRefineItems || 500,
+        hasAttachmentsOnly: state.hasAttachmentsOnly,
     };
 }
 
@@ -317,9 +330,16 @@ function renderMessageDetail(msg) {
         els.detailAttachments.classList.add('hidden');
     }
 
-    const preferPlain = state.settings?.preferPlainText === true;
+    const preferPlain = state.forceViewMode
+        ? state.forceViewMode === 'text'
+        : state.settings?.preferPlainText === true;
     const hasHtml = Boolean(msg.htmlBody && String(msg.htmlBody).trim() !== '');
     const hasText = Boolean(msg.textBody && String(msg.textBody).trim() !== '');
+
+    if (els.btnToggleView) {
+        els.btnToggleView.disabled = !(hasHtml && hasText);
+        els.btnToggleView.textContent = (hasHtml && !(preferPlain && hasText)) ? 'Als Text' : 'Als HTML';
+    }
 
     if (hasHtml && !(preferPlain && hasText)) {
         els.detailTextBody.classList.add('hidden');
@@ -335,6 +355,7 @@ function renderMessageDetail(msg) {
 
 async function selectMessage(id) {
     state.selectedId = id;
+    state.forceViewMode = null;
     renderList();
 
     if (state.detailAbort) {
@@ -402,7 +423,134 @@ els.resetFilters.addEventListener('click', () => {
     els.filterStartDate.value = '';
     els.filterEndDate.value = '';
     els.filterSort.value = state.settings?.defaultSort || 'sentDate:desc';
+    state.hasAttachmentsOnly = false;
+    state.activeRange = '';
+    syncQuickChips();
     runSearch(1);
+});
+
+function toIsoDate(d) {
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+function syncQuickChips() {
+    for (const btn of [els.chipRange7d, els.chipRange30d, els.chipRangeYear]) {
+        if (!btn) continue;
+        btn.classList.toggle('is-active', btn.dataset.range === state.activeRange);
+    }
+    if (els.chipHasAttachments) {
+        els.chipHasAttachments.classList.toggle('is-active', state.hasAttachmentsOnly);
+        els.chipHasAttachments.setAttribute('aria-pressed', String(state.hasAttachmentsOnly));
+    }
+}
+
+function applyDateRange(rangeKey) {
+    if (state.activeRange === rangeKey) {
+        state.activeRange = '';
+        els.filterStartDate.value = '';
+        els.filterEndDate.value = '';
+    } else {
+        state.activeRange = rangeKey;
+        const now = new Date();
+        const start = new Date(now);
+        if (rangeKey === '7d') {
+            start.setDate(now.getDate() - 7);
+        } else if (rangeKey === '30d') {
+            start.setDate(now.getDate() - 30);
+        } else if (rangeKey === 'year') {
+            start.setMonth(0, 1);
+        }
+        els.filterStartDate.value = toIsoDate(start);
+        els.filterEndDate.value = toIsoDate(now);
+    }
+    syncQuickChips();
+    runSearch(1);
+}
+
+for (const btn of [els.chipRange7d, els.chipRange30d, els.chipRangeYear]) {
+    btn?.addEventListener('click', () => applyDateRange(btn.dataset.range));
+}
+
+els.chipHasAttachments?.addEventListener('click', () => {
+    state.hasAttachmentsOnly = !state.hasAttachmentsOnly;
+    syncQuickChips();
+    runSearch(1);
+});
+
+function renderSavedSearches() {
+    if (!els.savedSearchesList) return;
+    els.savedSearchesList.innerHTML = '';
+    for (const entry of state.savedSearches) {
+        const pill = document.createElement('span');
+        pill.className = 'chip chip-saved';
+
+        const labelBtn = document.createElement('span');
+        labelBtn.textContent = `★ ${entry.label}`;
+        labelBtn.addEventListener('click', () => {
+            els.searchInput.value = entry.q || '';
+            els.filterDirection.value = entry.direction || '';
+            els.filterAccount.value = entry.accountId || '';
+            els.filterStartDate.value = entry.startDate || '';
+            els.filterEndDate.value = entry.endDate || '';
+            state.hasAttachmentsOnly = Boolean(entry.hasAttachmentsOnly);
+            state.activeRange = '';
+            syncQuickChips();
+            runSearch(1);
+        });
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'chip-remove';
+        delBtn.title = 'Gespeicherte Suche entfernen';
+        delBtn.textContent = '×';
+        delBtn.addEventListener('click', async (e) => {
+            e.stopPropagation();
+            state.savedSearches = state.savedSearches.filter((s) => s.id !== entry.id);
+            await browser.storage.local.set({ savedSearches: state.savedSearches });
+            renderSavedSearches();
+        });
+
+        pill.append(labelBtn, delBtn);
+        els.savedSearchesList.appendChild(pill);
+    }
+}
+
+els.chipSaveSearch?.addEventListener('click', async () => {
+    const q = els.searchInput.value.trim();
+    const hasFilter = Boolean(q || els.filterDirection.value || els.filterAccount.value || els.filterStartDate.value || state.hasAttachmentsOnly);
+    if (!hasFilter) {
+        showToast('Gib zuerst einen Suchbegriff oder Filter ein, um ihn zu merken.');
+        return;
+    }
+    const labelParts = [];
+    if (q) labelParts.push(q);
+    if (state.hasAttachmentsOnly) labelParts.push('📎');
+    if (els.filterDirection.value === 'incoming') labelParts.push('Eingang');
+    if (els.filterDirection.value === 'outgoing') labelParts.push('Ausgang');
+    const label = labelParts.join(' · ').slice(0, 34) || 'Filter';
+
+    const entry = {
+        id: String(Date.now()),
+        label,
+        q,
+        direction: els.filterDirection.value,
+        accountId: els.filterAccount.value,
+        startDate: els.filterStartDate.value,
+        endDate: els.filterEndDate.value,
+        hasAttachmentsOnly: state.hasAttachmentsOnly,
+    };
+    state.savedSearches = [entry, ...state.savedSearches].slice(0, 8);
+    await browser.storage.local.set({ savedSearches: state.savedSearches });
+    renderSavedSearches();
+    showToast(`Suche gespeichert: ${label}`);
+});
+
+els.btnToggleView?.addEventListener('click', () => {
+    if (!state.selectedMessage) return;
+    const currentlyShowingHtml = !els.detailHtmlFrame.classList.contains('hidden');
+    state.forceViewMode = currentlyShowingHtml ? 'text' : 'html';
+    renderMessageDetail(state.selectedMessage);
 });
 
 for (const ctrl of [els.filterAccount, els.filterDirection, els.filterStartDate, els.filterEndDate, els.filterSort]) {
@@ -505,6 +653,16 @@ browser.storage.onChanged.addListener(async (changes, area) => {
 });
 
 async function bootstrap() {
+    if (els.addonVersion && typeof browser !== 'undefined' && browser.runtime?.getManifest) {
+        els.addonVersion.textContent = `v${browser.runtime.getManifest().version}`;
+    }
+    const storedSaved = await browser.storage.local.get(['savedSearches']);
+    if (Array.isArray(storedSaved.savedSearches)) {
+        state.savedSearches = storedSaved.savedSearches;
+        renderSavedSearches();
+    }
+    syncQuickChips();
+
     const ok = await initClient();
     const pending = await browser.storage.local.get(['pendingSearchQuery', 'pendingSearchTimestamp']);
     const hasPending = Boolean(pending.pendingSearchQuery && (Date.now() - Number(pending.pendingSearchTimestamp || 0)) < 60000);

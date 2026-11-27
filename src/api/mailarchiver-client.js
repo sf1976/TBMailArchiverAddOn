@@ -322,14 +322,15 @@ export class MailArchiverClient {
     async searchMessages(params = {}, signal = undefined) {
         const useAdvancedSyntax = params.advancedSearch !== false;
         const parsed = useAdvancedSyntax ? parseSearchQuery(params.q || '') : { hasRefinement: false, apiQuery: params.q || '' };
+        const requireAttachments = params.hasAttachmentsOnly === true;
 
-        if (!parsed.hasRefinement) {
+        if (!parsed.hasRefinement && !requireAttachments) {
             const qs = buildSearchQueryString(params);
             const data = await this.request(this.endpoint(`/emails?${qs}`), { signal });
             return normalizeSearchResponse(data, params.page || 1, params.pageSize || 25);
         }
 
-        // Erweiterte Suche mit -Ausschluss, "exakter Phrase" oder Feldfiltern:
+        // Erweiterte Suche mit -Ausschluss, "exakter Phrase", Feldfiltern oder Nur-mit-Anhang:
         // Server-Kandidaten mit bereinigter Query abrufen und lokal exakt filtern.
         const targetPage = Math.max(1, Number.parseInt(params.page || 1, 10) || 1);
         const targetPageSize = Math.min(100, Math.max(1, Number.parseInt(params.pageSize || 25, 10) || 25));
@@ -354,6 +355,9 @@ export class MailArchiverClient {
             scannedTotal += normalized.items.length;
 
             for (const item of normalized.items) {
+                if (requireAttachments && !item.hasAttachments) {
+                    continue;
+                }
                 if (matchesSearchQuery(item, parsed)) {
                     matched.push(item);
                 }

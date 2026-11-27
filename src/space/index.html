@@ -31,9 +31,20 @@
             </form>
 
             <div class="toolbar-right">
+                <span class="version-pill" id="addon-version" title="Installierte Version"></span>
                 <button type="button" class="btn btn-ghost" id="open-settings-btn" title="Einstellungen öffnen">Einstellungen</button>
             </div>
         </header>
+
+        <div class="quickbar" aria-label="Schnellfilter und gespeicherte Suchen">
+            <button type="button" class="chip" id="chip-range-7d" data-range="7d">Letzte 7 Tage</button>
+            <button type="button" class="chip" id="chip-range-30d" data-range="30d">Letzte 30 Tage</button>
+            <button type="button" class="chip" id="chip-range-year" data-range="year">Dieses Jahr</button>
+            <button type="button" class="chip" id="chip-has-attachments" aria-pressed="false">📎 Nur mit Anhang</button>
+            <span class="quickbar-sep" aria-hidden="true"></span>
+            <button type="button" class="chip" id="chip-save-search" title="Aktuelle Suche und Filter als Favorit speichern">★ Suche merken</button>
+            <div id="saved-searches-list" class="saved-searches-list"></div>
+        </div>
 
         <section id="filters-panel" class="filters-panel hidden" aria-label="Erweiterte Suchfilter">
             <div class="filter-item">
@@ -128,6 +139,9 @@
                         </button>
                         <button type="button" class="btn btn-ghost btn-sm" id="btn-copy-sender" title="Absender-Adresse kopieren">
                             Absender kopieren
+                        </button>
+                        <button type="button" class="btn btn-ghost btn-sm" id="btn-toggle-view" title="Zwischen HTML- und Nur-Text-Ansicht umschalten">
+                            HTML / Text
                         </button>
                         <button type="button" class="btn btn-ghost btn-sm" id="btn-download-eml" title="Original-E-Mail als .eml herunterladen">
                             .eml laden
