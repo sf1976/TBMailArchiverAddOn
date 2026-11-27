@@ -1,0 +1,79 @@
+name: Create GitHub Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v2.4.0)'
+        required: true
+        default: 'v2.4.0'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run unit tests
+        run: node --test tests/unit.test.mjs
+
+      - name: Determine release tag
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          NOTES=$(cat <<'EON'
+          ## Mail-Archiver Thunderbird Add-on (${TAG})
+
+          Universal Thunderbird MailExtension (Manifest V3, Thunderbird 128 ESR+) for [s1t5/mail-archiver](https://github.com/s1t5/mail-archiver) with automatic HTTPS updates.
+
+          ### Highlights
+          - **Universal & Fully Configurable:** Custom API Server URL (`http://` / `https://`), separate HTTPS Web-Portal URL (for AD/OIDC), API path, Auth header, timeout, JSON template export/import
+          - **Multiple Archive Profiles:** Manage multiple Mail-Archiver servers and switch with 1 click
+          - **Advanced Search Syntax:** `"exact phrase"`, `-exclude`, `-"excluded phrase"`, `from:`/`-from:`, `to:`/`-to:`, `subject:`/`-subject:`
+          - **Quick Filters & Saved Searches:** Last 7/30 days, This year, With attachment, `★ Save search` favorites
+          - **Forward with Original Attachments** directly into Thunderbird's compose window
+          - **Right-Click Context Menu:** Search selected text or message sender directly in Mail-Archiver
+          - **Search Highlighting, Clean Print/PDF, HTML/Plain-Text Toggle, Dark Mode & DE/EN Localization**
+
+          ### Installation
+          1. Download `mail-archiver-thunderbird.xpi` below.
+          2. In Thunderbird: **Tools → Add-ons and Themes → Gear icon → Install Add-on From File…**
+          3. Future updates install automatically over GitHub HTTPS (`updates.json`).
+          EON
+          )
+
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" \
+              dist/mail-archiver-thunderbird.xpi \
+              dist/updates.json \
+              dist/policies.example.json \
+              --clobber
+          else
+            gh release create "${TAG}" \
+              dist/mail-archiver-thunderbird.xpi \
+              dist/updates.json \
+              dist/policies.example.json \
+              --title "Mail-Archiver Thunderbird Add-on ${TAG}" \
+              --notes "${NOTES}"
+          fi
