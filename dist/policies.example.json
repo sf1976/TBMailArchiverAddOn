@@ -1,0 +1,10 @@
+{
+  "policies": {
+    "ExtensionSettings": {
+      "mail-archiver@thunderbird.addon": {
+        "installation_mode": "force_installed",
+        "install_url": "https://raw.githubusercontent.com/sf1976/TBMailArchiverAddOn/main/dist/mail-archiver-thunderbird.xpi"
+      }
+    }
+  }
+}

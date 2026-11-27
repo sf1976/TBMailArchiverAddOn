@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mail-Archiver</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <div class="app-shell">
+        <header class="toolbar">
+            <div class="brand">
+                <img src="../../icons/mailarchiv.svg" alt="" class="brand-icon">
+                <div>
+                    <div class="brand-title" id="brand-title">Mail-Archiver</div>
+                    <div class="brand-sub" id="connection-subtitle">Archivierte E-Mails durchsuchen</div>
+                </div>
+            </div>
+
+            <form id="search-form" class="search-bar" autocomplete="off">
+                <input
+                    type="search"
+                    id="search-input"
+                    placeholder='Suchen: Begriff, "exakte Phrase", -ausschließen, from:absender@example.com …'
+                    title='Suchtipps: "Begriff Begriff" = exakte Phrase | -Begriff oder -"Phrase" = ausschließen | from:, -from:, to:, subject:, -subject:'
+                    aria-label="Im Mail-Archiver suchen"
+                >
+                <button type="submit" class="btn btn-primary" id="search-submit">Suchen</button>
+                <button type="button" class="btn btn-ghost" id="toggle-filters" aria-expanded="false">Filter</button>
+                <button type="button" class="btn btn-ghost" id="reset-filters" title="Suche und Filter zurücksetzen">Zurücksetzen</button>
+            </form>
+
+            <div class="toolbar-right">
+                <button type="button" class="btn btn-ghost" id="open-settings-btn" title="Einstellungen öffnen">Einstellungen</button>
+            </div>
+        </header>
+
+        <section id="filters-panel" class="filters-panel hidden" aria-label="Erweiterte Suchfilter">
+            <div class="filter-item">
+                <label for="filter-account">Postfach</label>
+                <select id="filter-account">
+                    <option value="">Alle Postfächer</option>
+                </select>
+            </div>
+            <div class="filter-item">
+                <label for="filter-direction">Richtung</label>
+                <select id="filter-direction">
+                    <option value="">Ein- &amp; Ausgehend</option>
+                    <option value="incoming">Eingehend</option>
+                    <option value="outgoing">Ausgehend</option>
+                </select>
+            </div>
+            <div class="filter-item">
+                <label for="filter-start-date">Von Datum</label>
+                <input type="date" id="filter-start-date">
+            </div>
+            <div class="filter-item">
+                <label for="filter-end-date">Bis Datum</label>
+                <input type="date" id="filter-end-date">
+            </div>
+            <div class="filter-item">
+                <label for="filter-sort">Sortierung</label>
+                <select id="filter-sort">
+                    <option value="sentDate:desc">Neueste zuerst</option>
+                    <option value="sentDate:asc">Älteste zuerst</option>
+                    <option value="subject:asc">Betreff A–Z</option>
+                    <option value="from:asc">Absender A–Z</option>
+                </select>
+            </div>
+            <div class="filter-item" style="grid-column: 1 / -1; font-size: 12px; color: var(--muted);">
+                <strong>Suchsyntax:</strong>
+                <code>"Begriff Begriff"</code> (exakte Phrase) ·
+                <code>-Begriff</code> / <code>-"Begriff Begriff"</code> (ausschließen) ·
+                <code>from:</code> / <code>-from:</code> ·
+                <code>to:</code> / <code>-to:</code> ·
+                <code>subject:</code> / <code>-subject:</code>
+            </div>
+        </section>
+
+        <div id="setup-banner" class="banner banner-warning hidden" role="alert">
+            <div>
+                <strong>Noch nicht verbunden:</strong>
+                <span id="setup-banner-text">Bitte konfiguriere einmalig Server-URL und persönlichen API-Key in den Einstellungen.</span>
+            </div>
+            <button type="button" class="btn btn-primary btn-sm" id="banner-settings-btn">Einstellungen öffnen</button>
+        </div>
+
+        <div id="toast-bar" class="toast hidden" role="status" aria-live="polite"></div>
+
+        <main class="split-view">
+            <aside class="list-pane" aria-label="Suchergebnisse">
+                <div class="list-header">
+                    <span id="results-count" class="results-count">Bereit</span>
+                    <div class="pager">
+                        <button type="button" class="btn btn-xs btn-ghost" id="prev-page" disabled>Zurück</button>
+                        <span id="page-indicator" class="page-indicator">1 / 1</span>
+                        <button type="button" class="btn btn-xs btn-ghost" id="next-page" disabled>Weiter</button>
+                    </div>
+                </div>
+                <div id="message-list" class="message-list" role="listbox" aria-label="E-Mail-Liste">
+                    <div class="empty-state">Gib einen Suchbegriff ein oder klicke auf „Suchen“, um archivierte E-Mails anzuzeigen.</div>
+                </div>
+            </aside>
+
+            <section class="detail-pane" aria-label="E-Mail-Ansicht">
+                <div id="detail-empty" class="empty-state detail-empty">
+                    <div class="empty-title">Keine E-Mail ausgewählt</div>
+                    <p>Wähle links eine archivierte E-Mail aus, um Inhalt, Anhänge und Absender-Aktionen anzuzeigen.</p>
+                </div>
+
+                <div id="detail-content" class="detail-content hidden">
+                    <div class="detail-actions">
+                        <button type="button" class="btn btn-primary" id="btn-new-to-sender" title="Neue E-Mail an diesen Absender verfassen">
+                            Neue E-Mail an Absender
+                        </button>
+                        <button type="button" class="btn btn-secondary" id="btn-reply" title="Auf diese E-Mail antworten">
+                            Antworten
+                        </button>
+                        <button type="button" class="btn btn-secondary" id="btn-reply-all" title="Allen Empfängern antworten">
+                            Allen antworten
+                        </button>
+                        <button type="button" class="btn btn-secondary" id="btn-forward" title="Diese E-Mail weiterleiten">
+                            Weiterleiten
+                        </button>
+                        <div class="actions-spacer"></div>
+                        <button type="button" class="btn btn-ghost btn-sm" id="btn-search-sender" title="Alle archivierten Mails dieses Absenders anzeigen">
+                            Alle Mails vom Absender
+                        </button>
+                        <button type="button" class="btn btn-ghost btn-sm" id="btn-copy-sender" title="Absender-Adresse kopieren">
+                            Absender kopieren
+                        </button>
+                        <button type="button" class="btn btn-ghost btn-sm" id="btn-download-eml" title="Original-E-Mail als .eml herunterladen">
+                            .eml laden
+                        </button>
+                    </div>
+
+                    <div class="detail-header">
+                        <h2 id="detail-subject" class="detail-subject"></h2>
+                        <div class="meta-grid">
+                            <div class="meta-label">Von</div>
+                            <div class="meta-value" id="detail-from"></div>
+
+                            <div class="meta-label">An</div>
+                            <div class="meta-value" id="detail-to"></div>
+
+                            <div class="meta-label" id="detail-cc-label">CC</div>
+                            <div class="meta-value" id="detail-cc"></div>
+
+                            <div class="meta-label">Datum</div>
+                            <div class="meta-value" id="detail-date"></div>
+
+                            <div class="meta-label">Ordner</div>
+                            <div class="meta-value" id="detail-folder"></div>
+                        </div>
+                    </div>
+
+                    <div id="detail-attachments" class="attachments-bar hidden">
+                        <span class="attachments-title">Anhänge:</span>
+                        <div id="attachments-list" class="attachments-list"></div>
+                    </div>
+
+                    <div class="detail-body-wrap">
+                        <iframe
+                            id="detail-html-frame"
+                            class="detail-html-frame hidden"
+                            sandbox=""
+                            referrerpolicy="no-referrer"
+                            title="E-Mail-Inhalt"
+                        ></iframe>
+                        <pre id="detail-text-body" class="detail-text-body hidden"></pre>
+                    </div>
+                </div>
+            </section>
+        </main>
+    </div>
+
+    <script type="module" src="app.js"></script>
+</body>
+</html>

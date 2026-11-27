@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mail-Archiver – Einstellungen</title>
+    <link rel="stylesheet" href="options.css">
+</head>
+<body>
+    <main class="options-shell">
+        <header class="options-header">
+            <img src="../../icons/mailarchiv.svg" alt="" class="options-logo">
+            <div>
+                <h1>Mail-Archiver – Einstellungen</h1>
+                <p>Verbindung, Darstellung, Antwortverhalten und Konfigurations-Export frei konfigurieren.</p>
+            </div>
+        </header>
+
+        <section class="options-card">
+            <form id="settings-form">
+                <h2 class="section-title">1. Verbindung &amp; Server</h2>
+
+                <div class="field-group">
+                    <label for="base-url">Mail-Archiver API Server-URL *</label>
+                    <input type="url" id="base-url" name="baseUrl" placeholder="https://mailarchiv.example.com oder http://archiv-server:5000" required>
+                    <small>Basis-URL für API-Abfragen (ohne abschließendes <code>/api/v1</code>). Unterstützt HTTP und HTTPS.</small>
+                </div>
+
+                <div class="field-group">
+                    <label for="web-ui-url">Web-Portal-URL für Login &amp; API-Key (HTTPS, empfohlen bei AD/SSO)</label>
+                    <input type="url" id="web-ui-url" name="webUiUrl" placeholder="https://mailarchiv.example.com (leer = API-URL verwenden)">
+                    <small>Erforderlich, wenn die API über <code>http://...</code> (z. B. Port 5000) läuft, die Anmeldung per Active Directory / SSO (OIDC) aber über <code>https://...</code> erfolgt.</small>
+                </div>
+
+                <div class="field-group">
+                    <label for="api-key">Persönlicher API-Key *</label>
+                    <div class="input-row">
+                        <input type="password" id="api-key" name="apiKey" placeholder="ma_..." autocomplete="off">
+                        <button type="button" id="toggle-key" class="btn btn-secondary">Anzeigen</button>
+                    </div>
+                    <small>
+                        <strong>So erhältst du deinen Schlüssel (einmalig):</strong><br>
+                        1. Im <a id="mailarchiv-web-link" href="#" target="_blank" rel="noopener">Mail-Archiver Web-Portal</a> anmelden.<br>
+                        <span id="http-sso-warning" class="hidden" style="color: #b45309; font-weight: 600;">Hinweis: Für Active-Directory-/SSO-Login bitte oben die HTTPS-Adresse bei „Web-Portal-URL“ eintragen (über HTTP schlägt OIDC-Login meist fehl).<br></span>
+                        2. Unter <strong>API Keys</strong> einen persönlichen Read-Only Schlüssel erzeugen und hier einfügen.<br>
+                        3. Auf <strong>„Verbindung testen“</strong> und dann <strong>„Einstellungen speichern“</strong> klicken.
+                    </small>
+                </div>
+
+                <details style="margin-bottom: 18px; border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; background: #f8fafc;">
+                    <summary style="cursor: pointer; font-weight: 600; font-size: 13px; color: var(--muted);">Erweiterte Server- &amp; API-Parameter (optional)</summary>
+                    <div style="margin-top: 14px;">
+                        <div class="grid-3">
+                            <div class="field-group">
+                                <label for="api-path-prefix">API-Pfad</label>
+                                <input type="text" id="api-path-prefix" name="apiPathPrefix" placeholder="/api/v1">
+                            </div>
+                            <div class="field-group">
+                                <label for="auth-header-name">Auth-Header</label>
+                                <input type="text" id="auth-header-name" name="authHeaderName" placeholder="Authorization">
+                            </div>
+                            <div class="field-group">
+                                <label for="auth-header-prefix">Token-Präfix</label>
+                                <input type="text" id="auth-header-prefix" name="authHeaderPrefix" placeholder="Bearer">
+                            </div>
+                        </div>
+
+                        <div class="field-group" style="margin-bottom: 0;">
+                            <label for="timeout-seconds">Anfrage-Timeout (Sekunden)</label>
+                            <input type="number" id="timeout-seconds" name="timeoutSeconds" min="5" max="120" step="1">
+                            <small>Standard: 15 Sekunden (zulässig: 5–120 Sekunden).</small>
+                        </div>
+                    </div>
+                </details>
+
+                <h2 class="section-title">2. Darstellung &amp; Suche</h2>
+
+                <div class="grid-2">
+                    <div class="field-group">
+                        <label for="display-name">Anzeigename (Tab &amp; Thunderbird-Leiste)</label>
+                        <input type="text" id="display-name" name="displayName" maxlength="60" placeholder="Mail-Archiver">
+                        <small>Frei wählbarer Name, z. B. Firmenname oder „E-Mail-Archiv“.</small>
+                    </div>
+
+                    <div class="field-group">
+                        <label for="page-size">Treffer pro Seite</label>
+                        <select id="page-size" name="pageSize">
+                            <option value="10">10</option>
+                            <option value="20">20</option>
+                            <option value="25">25 (Empfohlen)</option>
+                            <option value="50">50</option>
+                            <option value="100">100</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="grid-2">
+                    <div class="field-group">
+                        <label for="default-sort">Standard-Sortierung</label>
+                        <select id="default-sort" name="defaultSort">
+                            <option value="sentDate:desc">Neueste zuerst</option>
+                            <option value="sentDate:asc">Älteste zuerst</option>
+                            <option value="subject:asc">Betreff A–Z</option>
+                            <option value="from:asc">Absender A–Z</option>
+                        </select>
+                    </div>
+
+                    <div class="field-group">
+                        <label for="default-direction">Standard-Richtung</label>
+                        <select id="default-direction" name="defaultDirection">
+                            <option value="">Ein- &amp; Ausgehend</option>
+                            <option value="incoming">Nur Eingehend</option>
+                            <option value="outgoing">Nur Ausgehend</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="field-group">
+                    <label class="checkbox-label">
+                        <input type="checkbox" id="auto-load" name="autoLoadOnOpen">
+                        <span>Beim Öffnen des Mail-Archivers automatisch die neuesten E-Mails laden</span>
+                    </label>
+                </div>
+
+                <div class="field-group">
+                    <label class="checkbox-label">
+                        <input type="checkbox" id="prefer-plain" name="preferPlainText">
+                        <span>Standardmäßig Nur-Text-Ansicht statt HTML-Vorschau bevorzugen</span>
+                    </label>
+                </div>
+
+                <div class="grid-2">
+                    <div class="field-group">
+                        <label class="checkbox-label" style="margin-top: 26px;">
+                            <input type="checkbox" id="advanced-search" name="advancedSearch">
+                            <span>Erweiterte Suchsyntax (<code>"Phrase"</code>, <code>-Ausschluss</code>)</span>
+                        </label>
+                        <small>Ermöglicht exakte Phrasen <code>"Begriff Begriff"</code>, Ausschlüsse <code>-Begriff</code> / <code>-"Phrase"</code> sowie <code>-from:</code> und <code>subject:</code>.</small>
+                    </div>
+
+                    <div class="field-group">
+                        <label for="max-refine-items">Suchtiefe für lokale Filterung</label>
+                        <select id="max-refine-items" name="maxRefineItems">
+                            <option value="100">100 Treffer (schnell)</option>
+                            <option value="250">250 Treffer</option>
+                            <option value="500">500 Treffer (Empfohlen)</option>
+                            <option value="1000">1000 Treffer (tief)</option>
+                        </select>
+                        <small>Anzahl der Server-Treffer, die bei <code>-Begriff</code> oder <code>"Phrase"</code> lokal nachgefiltert werden.</small>
+                    </div>
+                </div>
+
+                <h2 class="section-title">3. Antworten &amp; Verfassen</h2>
+
+                <div class="field-group">
+                    <label for="own-email">Eigene E-Mail-Adresse(n) (optional)</label>
+                    <input type="text" id="own-email" name="ownEmail" placeholder="name@example.com, alias@example.com">
+                    <small>Kommasepariert. Wird bei „Allen antworten“ automatisch aus dem CC-Feld herausgefiltert.</small>
+                </div>
+
+                <div class="grid-2">
+                    <div class="field-group">
+                        <label for="reply-prefix">Antwort-Präfix</label>
+                        <input type="text" id="reply-prefix" name="replyPrefix" maxlength="12" placeholder="Re:">
+                        <small>z. B. <code>Re:</code> oder <code>AW:</code></small>
+                    </div>
+
+                    <div class="field-group">
+                        <label for="forward-prefix">Weiterleitungs-Präfix</label>
+                        <input type="text" id="forward-prefix" name="forwardPrefix" maxlength="12" placeholder="Fwd:">
+                        <small>z. B. <code>Fwd:</code> oder <code>WG:</code></small>
+                    </div>
+                </div>
+
+                <div class="field-group">
+                    <label class="checkbox-label">
+                        <input type="checkbox" id="include-quote" name="includeQuoteOnReply">
+                        <span>Beim Antworten Originaltext als Zitat in die neue E-Mail übernehmen</span>
+                    </label>
+                </div>
+
+                <h2 class="section-title">4. Konfiguration teilen / sichern</h2>
+                <div class="field-group">
+                    <small style="margin-top: 0;">Exportiere eine Firmen-Vorlage (ohne persönlichen API-Key) als JSON-Datei, damit Kollegen Server-URL und Standardwerte mit einem Klick importieren können.</small>
+                    <div class="utility-bar">
+                        <button type="button" id="export-template-btn" class="btn btn-secondary btn-sm">Vorlage exportieren (ohne API-Key)</button>
+                        <button type="button" id="export-full-btn" class="btn btn-secondary btn-sm">Backup exportieren (mit API-Key)</button>
+                        <button type="button" id="import-btn" class="btn btn-secondary btn-sm">JSON importieren</button>
+                        <button type="button" id="reset-btn" class="btn btn-danger-outline btn-sm">Zurücksetzen</button>
+                        <input type="file" id="import-file" accept=".json,application/json" class="hidden">
+                    </div>
+                </div>
+
+                <div class="actions-bar">
+                    <button type="button" id="test-btn" class="btn btn-secondary">Verbindung testen</button>
+                    <button type="submit" id="save-btn" class="btn btn-primary">Einstellungen speichern</button>
+                </div>
+
+                <div id="status-box" class="status-box hidden" role="status" aria-live="polite"></div>
+
+                <div id="addon-meta" style="margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--border); font-size: 12px; color: var(--muted);"></div>
+            </form>
+        </section>
+    </main>
+
+    <script type="module" src="options.js"></script>
+</body>
+</html>

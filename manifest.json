@@ -1,0 +1,52 @@
+{
+  "manifest_version": 3,
+  "name": "Mail-Archiver",
+  "short_name": "Mail-Archiver",
+  "version": "2.2.1",
+  "description": "Universelle Thunderbird-Erweiterung für Mail-Archiver-Instanzen (s1t5/mail-archiver): frei konfigurierbare Server-URL, Volltextsuche, Vorschau, Anhänge, .eml-Download und direkte Absender-Übernahme.",
+  "author": "Mail-Archiver Extension",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "mail-archiver@thunderbird.addon",
+      "strict_min_version": "128.0"
+    }
+  },
+  "icons": {
+    "16": "icons/mailarchiv.svg",
+    "32": "icons/mailarchiv.svg",
+    "48": "icons/mailarchiv.svg",
+    "64": "icons/mailarchiv.svg",
+    "96": "icons/mailarchiv.svg"
+  },
+  "permissions": [
+    "storage",
+    "compose",
+    "messagesRead",
+    "tabs"
+  ],
+  "host_permissions": [
+    "https://*/*",
+    "http://*/*"
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self';"
+  },
+  "background": {
+    "scripts": [
+      "src/background.js"
+    ],
+    "type": "module"
+  },
+  "message_display_action": {
+    "default_title": "Absender im Mail-Archiver suchen",
+    "default_label": "Mail-Archiver",
+    "default_icon": {
+      "16": "icons/mailarchiv.svg",
+      "32": "icons/mailarchiv.svg"
+    }
+  },
+  "options_ui": {
+    "page": "src/options/options.html",
+    "open_in_tab": true
+  }
+}
