@@ -10,6 +10,57 @@ export const DEFAULT_API_PATH_PREFIX = '/api/v1';
 export const DEFAULT_AUTH_HEADER_NAME = 'Authorization';
 export const DEFAULT_AUTH_HEADER_PREFIX = 'Bearer';
 export const DEFAULT_TIMEOUT_MS = 15000;
+const DEFAULT_SEARCH_CACHE_TTL_MS = 60_000;
+const DEFAULT_REFINED_CACHE_TTL_MS = 90_000;
+const DEFAULT_MESSAGE_CACHE_TTL_MS = 300_000;
+const REFINED_CONCURRENCY = 3;
+
+let bridgeRequestCounter = 0;
+
+function createAbortError() {
+    if (typeof DOMException !== 'undefined') {
+        return new DOMException('Abgebrochen', 'AbortError');
+    }
+    const err = new Error('Abgebrochen');
+    err.name = 'AbortError';
+    return err;
+}
+
+class TimedLruCache {
+    constructor(maxEntries = 60, ttlMs = 60_000) {
+        this.maxEntries = maxEntries;
+        this.ttlMs = ttlMs;
+        this.map = new Map();
+    }
+
+    get(key) {
+        const entry = this.map.get(key);
+        if (!entry) return undefined;
+        if (this.ttlMs > 0 && Date.now() - entry.ts > this.ttlMs) {
+            this.map.delete(key);
+            return undefined;
+        }
+        // LRU-Refresh: ans Ende schieben
+        this.map.delete(key);
+        this.map.set(key, entry);
+        return entry.value;
+    }
+
+    set(key, value) {
+        if (this.map.has(key)) {
+            this.map.delete(key);
+        }
+        this.map.set(key, { value, ts: Date.now() });
+        while (this.map.size > this.maxEntries) {
+            const oldestKey = this.map.keys().next().value;
+            this.map.delete(oldestKey);
+        }
+    }
+
+    clear() {
+        this.map.clear();
+    }
+}
 
 export class MailArchiverApiError extends Error {
     constructor(message, status = 0, code = 'API_ERROR') {
@@ -165,6 +216,7 @@ export class MailArchiverClient {
         apiKey = '',
         timeoutMs = DEFAULT_TIMEOUT_MS,
         fetchImpl = null,
+        cacheTtlMs = DEFAULT_SEARCH_CACHE_TTL_MS,
     } = {}) {
         this.baseUrl = normalizeBaseUrl(baseUrl);
         this.apiPathPrefix = normalizeApiPathPrefix(apiPathPrefix);
@@ -174,6 +226,22 @@ export class MailArchiverClient {
         this.timeoutMs = Math.min(120000, Math.max(3000, Number.parseInt(timeoutMs || DEFAULT_TIMEOUT_MS, 10) || DEFAULT_TIMEOUT_MS));
         this._customFetch = Boolean(fetchImpl);
         this.fetchImpl = fetchImpl || globalThis.fetch.bind(globalThis);
+        this._searchCache = new TimedLruCache(80, cacheTtlMs);
+        this._refinedCache = new TimedLruCache(15, Math.max(cacheTtlMs, DEFAULT_REFINED_CACHE_TTL_MS));
+        this._messageCache = new TimedLruCache(60, DEFAULT_MESSAGE_CACHE_TTL_MS);
+        this._inflightMessages = new Map();
+    }
+
+    clearCache() {
+        this._searchCache.clear();
+        this._refinedCache.clear();
+        this._messageCache.clear();
+        this._inflightMessages.clear();
+    }
+
+    getCachedMessage(id) {
+        if (!id) return undefined;
+        return this._messageCache.get(String(id));
     }
 
     headers(extra = {}) {
@@ -211,6 +279,10 @@ export class MailArchiverClient {
             );
         }
 
+        if (options.signal?.aborted) {
+            throw createAbortError();
+        }
+
         const url = `${this.baseUrl}${path}`;
         const method = options.method || 'GET';
         const headers = this.headers(options.headers || {});
@@ -225,14 +297,45 @@ export class MailArchiverClient {
         let response;
         try {
             if (canUseBackgroundBridge) {
-                const proxied = await globalThis.browser.runtime.sendMessage({
+                const requestId = `req-${Date.now()}-${++bridgeRequestCounter}`;
+                const signal = options.signal;
+                let onAbort = null;
+
+                const sendPromise = globalThis.browser.runtime.sendMessage({
                     type: 'MAILARCHIV_API_FETCH',
+                    requestId,
                     url,
                     method,
                     headers,
                     responseType,
                     timeoutMs: this.timeoutMs,
                 });
+
+                const proxied = signal
+                    ? await new Promise((resolve, reject) => {
+                        onAbort = () => {
+                            globalThis.browser.runtime.sendMessage({
+                                type: 'MAILARCHIV_API_ABORT',
+                                requestId,
+                            }).catch(() => {});
+                            reject(createAbortError());
+                        };
+                        if (signal.aborted) {
+                            onAbort();
+                            return;
+                        }
+                        signal.addEventListener('abort', onAbort, { once: true });
+                        sendPromise.then(resolve, reject);
+                    }).finally(() => {
+                        if (onAbort) {
+                            signal.removeEventListener('abort', onAbort);
+                        }
+                    })
+                    : await sendPromise;
+
+                if (proxied?.aborted) {
+                    throw createAbortError();
+                }
                 if (!proxied || proxied.networkError) {
                     throw new Error(proxied?.networkError || 'Background-Fetch fehlgeschlagen');
                 }
@@ -319,30 +422,112 @@ export class MailArchiverClient {
         };
     }
 
-    async searchMessages(params = {}, signal = undefined) {
+    _refinedCacheKey(params = {}) {
+        return JSON.stringify({
+            q: String(params.q || '').trim(),
+            accountId: String(params.accountId ?? ''),
+            direction: String(params.direction ?? ''),
+            folder: String(params.folder ?? ''),
+            startDate: String(params.startDate ?? ''),
+            endDate: String(params.endDate ?? ''),
+            sortBy: String(params.sortBy ?? ''),
+            sortOrder: String(params.sortOrder ?? ''),
+            advancedSearch: params.advancedSearch !== false,
+            hasAttachmentsOnly: params.hasAttachmentsOnly === true,
+        });
+    }
+
+    _sliceRefinedState(entry, targetPage, targetPageSize, { fromCache = false, scanning = false, durationMs = 0 } = {}) {
+        const totalItems = entry.matched.length;
+        const totalPages = Math.max(1, Math.ceil(totalItems / targetPageSize));
+        const safePage = Math.min(targetPage, totalPages);
+        const start = (safePage - 1) * targetPageSize;
+        const hasMoreToScan = entry.serverTotal > entry.scannedTotal && entry.lastBatchPage < entry.serverTotalPages;
+
+        return {
+            items: entry.matched.slice(start, start + targetPageSize),
+            page: safePage,
+            pageSize: targetPageSize,
+            totalItems,
+            totalPages,
+            refined: true,
+            scannedTotal: entry.scannedTotal,
+            serverTotal: entry.serverTotal,
+            hasMoreToScan,
+            scanning,
+            fromCache,
+            durationMs,
+        };
+    }
+
+    async searchMessages(params = {}, signal = undefined, options = {}) {
+        const startedAt = Date.now();
         const useAdvancedSyntax = params.advancedSearch !== false;
         const parsed = useAdvancedSyntax ? parseSearchQuery(params.q || '') : { hasRefinement: false, apiQuery: params.q || '' };
         const requireAttachments = params.hasAttachmentsOnly === true;
+        const forceRefresh = options?.forceRefresh === true;
+        const expandScan = options?.expandScan === true;
+        const onProgress = typeof options?.onProgress === 'function' ? options.onProgress : null;
 
         if (!parsed.hasRefinement && !requireAttachments) {
             const qs = buildSearchQueryString(params);
+            if (!forceRefresh) {
+                const cached = this._searchCache.get(qs);
+                if (cached) {
+                    return { ...cached, fromCache: true, durationMs: 0 };
+                }
+            }
             const data = await this.request(this.endpoint(`/emails?${qs}`), { signal });
-            return normalizeSearchResponse(data, params.page || 1, params.pageSize || 25);
+            const normalized = normalizeSearchResponse(data, params.page || 1, params.pageSize || 25);
+            this._searchCache.set(qs, normalized);
+            return { ...normalized, fromCache: false, durationMs: Date.now() - startedAt };
         }
 
         // Erweiterte Suche mit -Ausschluss, "exakter Phrase", Feldfiltern oder Nur-mit-Anhang:
-        // Server-Kandidaten mit bereinigter Query abrufen und lokal exakt filtern.
+        // Server-Kandidaten mit bereinigter Query abrufen, cachen und mit Parallelität + Progress filtern.
         const targetPage = Math.max(1, Number.parseInt(params.page || 1, 10) || 1);
         const targetPageSize = Math.min(100, Math.max(1, Number.parseInt(params.pageSize || 25, 10) || 25));
-        const maxScanItems = Math.min(1000, Math.max(100, Number.parseInt(params.maxRefineItems || 500, 10) || 500));
+        const maxScanItems = Math.min(2000, Math.max(100, Number.parseInt(params.maxRefineItems || 500, 10) || 500));
         const batchSize = 100;
-        const maxBatches = Math.ceil(maxScanItems / batchSize);
+        const windowBatches = Math.max(1, Math.ceil(maxScanItems / batchSize));
+        const cacheKey = this._refinedCacheKey(params);
 
-        const matched = [];
-        let scannedTotal = 0;
-        let serverTotal = 0;
+        let state = !forceRefresh ? this._refinedCache.get(cacheKey) : undefined;
 
-        for (let batchPage = 1; batchPage <= maxBatches; batchPage += 1) {
+        // Sofortiger Cache-Treffer beim Blättern (Seite 1 -> 2 -> 3 ...) ohne erneutes Scannen
+        if (state && !expandScan) {
+            return this._sliceRefinedState(state, targetPage, targetPageSize, {
+                fromCache: true,
+                scanning: false,
+                durationMs: 0,
+            });
+        }
+
+        const startBatchPage = state && expandScan ? state.lastBatchPage + 1 : 1;
+        if (!state || !expandScan) {
+            state = {
+                matched: [],
+                scannedTotal: 0,
+                serverTotal: 0,
+                serverTotalPages: 1,
+                lastBatchPage: 0,
+            };
+        }
+
+        const filterItems = (items) => {
+            const out = [];
+            for (const item of items) {
+                if (requireAttachments && !item.hasAttachments) {
+                    continue;
+                }
+                if (matchesSearchQuery(item, parsed)) {
+                    out.push(item);
+                }
+            }
+            return out;
+        };
+
+        const fetchBatch = async (batchPage) => {
             const qs = buildSearchQueryString({
                 ...params,
                 q: parsed.apiQuery,
@@ -350,47 +535,144 @@ export class MailArchiverClient {
                 pageSize: batchSize,
             });
             const data = await this.request(this.endpoint(`/emails?${qs}`), { signal });
-            const normalized = normalizeSearchResponse(data, batchPage, batchSize);
-            serverTotal = normalized.totalItems;
-            scannedTotal += normalized.items.length;
+            return normalizeSearchResponse(data, batchPage, batchSize);
+        };
 
-            for (const item of normalized.items) {
-                if (requireAttachments && !item.hasAttachments) {
-                    continue;
-                }
-                if (matchesSearchQuery(item, parsed)) {
-                    matched.push(item);
-                }
-            }
+        // 1. Ersten Batch dieses Scan-Fensters laden -> sofort erste Ergebnisse & serverTotal liefern!
+        const firstBatch = await fetchBatch(startBatchPage);
+        state.serverTotal = firstBatch.totalItems;
+        state.serverTotalPages = Math.max(1, firstBatch.totalPages);
+        state.scannedTotal += firstBatch.items.length;
+        state.lastBatchPage = startBatchPage;
+        state.matched.push(...filterItems(firstBatch.items));
 
-            if (normalized.items.length < batchSize || batchPage >= normalized.totalPages) {
-                break;
-            }
+        const endBatchPage = Math.min(startBatchPage + windowBatches - 1, state.serverTotalPages);
+        const hasMoreInWindow = firstBatch.items.length >= batchSize && startBatchPage < endBatchPage;
+
+        if (onProgress && hasMoreInWindow) {
+            onProgress(this._sliceRefinedState(state, targetPage, targetPageSize, {
+                fromCache: false,
+                scanning: true,
+                durationMs: Date.now() - startedAt,
+            }));
         }
 
-        const totalItems = matched.length;
-        const totalPages = Math.max(1, Math.ceil(totalItems / targetPageSize));
-        const safePage = Math.min(targetPage, totalPages);
-        const start = (safePage - 1) * targetPageSize;
+        // 2. Verbleibende Batches im Fenster parallel (Concurrency 3) laden und in Reihenfolge anfügen
+        if (hasMoreInWindow) {
+            const remainingPages = [];
+            for (let p = startBatchPage + 1; p <= endBatchPage; p += 1) {
+                remainingPages.push(p);
+            }
 
-        return {
-            items: matched.slice(start, start + targetPageSize),
-            page: safePage,
-            pageSize: targetPageSize,
-            totalItems,
-            totalPages,
-            refined: true,
-            scannedTotal,
-            serverTotal,
-        };
+            const batchResults = new Map();
+            let nextEmitPage = startBatchPage + 1;
+            let cursor = 0;
+
+            const flushOrdered = () => {
+                let flushed = false;
+                while (batchResults.has(nextEmitPage)) {
+                    const batch = batchResults.get(nextEmitPage);
+                    batchResults.delete(nextEmitPage);
+                    state.scannedTotal += batch.items.length;
+                    state.lastBatchPage = nextEmitPage;
+                    state.matched.push(...filterItems(batch.items));
+                    nextEmitPage += 1;
+                    flushed = true;
+                }
+                if (flushed && onProgress && nextEmitPage <= endBatchPage) {
+                    onProgress(this._sliceRefinedState(state, targetPage, targetPageSize, {
+                        fromCache: false,
+                        scanning: true,
+                        durationMs: Date.now() - startedAt,
+                    }));
+                }
+            };
+
+            const workerCount = Math.min(REFINED_CONCURRENCY, remainingPages.length);
+            const workers = Array.from({ length: workerCount }, async () => {
+                while (cursor < remainingPages.length) {
+                    if (signal?.aborted) {
+                        throw createAbortError();
+                    }
+                    const pageNum = remainingPages[cursor];
+                    cursor += 1;
+                    const batch = await fetchBatch(pageNum);
+                    batchResults.set(pageNum, batch);
+                    flushOrdered();
+                }
+            });
+
+            await Promise.all(workers);
+            flushOrdered();
+        }
+
+        this._refinedCache.set(cacheKey, state);
+
+        return this._sliceRefinedState(state, targetPage, targetPageSize, {
+            fromCache: false,
+            scanning: false,
+            durationMs: Date.now() - startedAt,
+        });
     }
 
-    async getMessage(id, signal = undefined) {
+    async prefetchSearchPage(params = {}, signal = undefined) {
+        const useAdvancedSyntax = params.advancedSearch !== false;
+        const parsed = useAdvancedSyntax ? parseSearchQuery(params.q || '') : { hasRefinement: false };
+        if (parsed.hasRefinement || params.hasAttachmentsOnly === true) {
+            return;
+        }
+        const qs = buildSearchQueryString(params);
+        if (this._searchCache.get(qs)) {
+            return;
+        }
+        try {
+            const data = await this.request(this.endpoint(`/emails?${qs}`), { signal });
+            const normalized = normalizeSearchResponse(data, params.page || 1, params.pageSize || 25);
+            this._searchCache.set(qs, normalized);
+        } catch (_) {
+            // Prefetch-Fehler still ignorieren
+        }
+    }
+
+    async getMessage(id, signal = undefined, { forceRefresh = false } = {}) {
         if (!id) {
             throw new MailArchiverApiError('Keine Nachrichten-ID angegeben.', 400, 'INVALID_ID');
         }
-        const data = await this.request(this.endpoint(`/emails/${encodeURIComponent(String(id))}`), { signal });
-        return normalizeEmail(data?.email && typeof data.email === 'object' ? data.email : data);
+        const key = String(id);
+        if (!forceRefresh) {
+            const cached = this._messageCache.get(key);
+            if (cached) {
+                return cached;
+            }
+            if (this._inflightMessages.has(key)) {
+                return this._inflightMessages.get(key);
+            }
+        }
+
+        const promise = (async () => {
+            const data = await this.request(this.endpoint(`/emails/${encodeURIComponent(key)}`), { signal });
+            const normalized = normalizeEmail(data?.email && typeof data.email === 'object' ? data.email : data);
+            this._messageCache.set(key, normalized);
+            return normalized;
+        })();
+
+        this._inflightMessages.set(key, promise);
+        try {
+            return await promise;
+        } finally {
+            if (this._inflightMessages.get(key) === promise) {
+                this._inflightMessages.delete(key);
+            }
+        }
+    }
+
+    prefetchMessage(id) {
+        if (!id) return;
+        const key = String(id);
+        if (this._messageCache.get(key) || this._inflightMessages.has(key)) {
+            return;
+        }
+        this.getMessage(key).catch(() => {});
     }
 
     async downloadAttachmentBlob(messageId, attachmentId) {

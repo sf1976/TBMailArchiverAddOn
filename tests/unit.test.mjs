@@ -28,11 +28,17 @@ import {
 
 import {
     extractHighlightTerms,
+    prepareHtmlForPreview,
 } from '../src/utils/highlight.js';
 
 import {
     t,
 } from '../src/utils/i18n.js';
+
+import {
+    colorLuminance,
+    detectThunderbirdThemeMode,
+} from '../src/utils/theme.js';
 
 test('buildSearchQueryString baut saubere Parameter für /api/v1/emails', () => {
     const qs = buildSearchQueryString({
@@ -328,4 +334,164 @@ test('i18n liefert deutsche und englische Übersetzungen', () => {
     assert.equal(t('btnPrint', 'de'), 'Drucken');
     assert.equal(t('btnPrint', 'en'), 'Print');
     assert.equal(t('searchBtn', 'en'), 'Search');
+    assert.equal(t('btnLoadMore', 'de'), 'Weitere Treffer durchsuchen');
+    assert.equal(t('btnMailLight', 'en'), 'Original colors');
+});
+
+test('MailArchiverClient cached Suchseiten, Prefetch und Nachrichtendetails für 0-ms-Blättern', async () => {
+    let searchCalls = 0;
+    let detailCalls = 0;
+    const mockFetch = async (url) => {
+        if (url.includes('/emails/m99')) {
+            detailCalls += 1;
+            return {
+                ok: true,
+                status: 200,
+                json: async () => ({ id: 'm99', subject: 'Detail', textBody: 'Inhalt' }),
+            };
+        }
+        searchCalls += 1;
+        const page = Number(new URL(url).searchParams.get('page') || 1);
+        return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+                items: [{ id: `m${page}`, subject: `Seite ${page}` }],
+                page,
+                pageSize: 25,
+                totalItems: 15000,
+                totalPages: 600,
+            }),
+        };
+    };
+
+    const client = new MailArchiverClient({
+        baseUrl: 'https://archiv.example.org',
+        apiKey: 'ma_secret',
+        fetchImpl: mockFetch,
+    });
+
+    const p1 = await client.searchMessages({ q: 'Rechnung', page: 1, pageSize: 25 });
+    assert.equal(p1.fromCache, false);
+    assert.equal(p1.totalItems, 15000);
+    assert.equal(searchCalls, 1);
+
+    // Zweiter Aufruf derselben Seite kommt sofort aus Cache
+    const p1Cached = await client.searchMessages({ q: 'Rechnung', page: 1, pageSize: 25 });
+    assert.equal(p1Cached.fromCache, true);
+    assert.equal(searchCalls, 1);
+
+    // Prefetch von Seite 2 macht anschließendes Blättern sofortig
+    await client.prefetchSearchPage({ q: 'Rechnung', page: 2, pageSize: 25 });
+    assert.equal(searchCalls, 2);
+    const p2 = await client.searchMessages({ q: 'Rechnung', page: 2, pageSize: 25 });
+    assert.equal(p2.fromCache, true);
+    assert.equal(p2.items[0].id, 'm2');
+    assert.equal(searchCalls, 2);
+
+    // Detail-Cache & getCachedMessage
+    const msg1 = await client.getMessage('m99');
+    const msg2 = await client.getMessage('m99');
+    assert.equal(msg1.subject, 'Detail');
+    assert.equal(msg2.subject, 'Detail');
+    assert.equal(client.getCachedMessage('m99')?.id, 'm99');
+    assert.equal(detailCalls, 1);
+
+    // clearCache leert alle Caches
+    client.clearCache();
+    assert.equal(client.getCachedMessage('m99'), undefined);
+});
+
+test('MailArchiverClient.searchMessages unterstützt paralleles Batching, onProgress, Cache-Blättern & expandScan', async () => {
+    const requestedPages = [];
+    const mockFetch = async (url) => {
+        const page = Number(new URL(url).searchParams.get('page') || 1);
+        requestedPages.push(page);
+        const items = Array.from({ length: 100 }, (_, i) => ({
+            id: `p${page}-${i}`,
+            subject: i % 10 === 0 ? `Treffer P${page}-${i}` : `Storno P${page}-${i}`,
+            from: 'test@example.com',
+            textBody: i % 10 === 0 ? 'Gültige Rechnung' : 'Storno',
+        }));
+        return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+                items,
+                page,
+                pageSize: 100,
+                totalItems: 10000,
+                totalPages: 100,
+            }),
+        };
+    };
+
+    const client = new MailArchiverClient({
+        baseUrl: 'https://archiv.example.org',
+        apiKey: 'ma_secret',
+        fetchImpl: mockFetch,
+    });
+
+    const progressUpdates = [];
+    const res1 = await client.searchMessages(
+        { q: 'Rechnung -Storno', page: 1, pageSize: 25, maxRefineItems: 300 },
+        undefined,
+        { onProgress: (partial) => progressUpdates.push(partial) }
+    );
+
+    assert.equal(res1.refined, true);
+    assert.equal(res1.scannedTotal, 300);
+    assert.equal(res1.serverTotal, 10000);
+    assert.equal(res1.totalItems, 30); // 10 Treffer je 100er Batch * 3 Batches
+    assert.equal(res1.hasMoreToScan, true);
+    assert.ok(progressUpdates.length >= 1, 'Mindestens ein onProgress-Zwischenstand nach Batch 1 erwartet');
+    assert.equal(res1.items[0].id, 'p1-0', 'Reihenfolge der Batches muss trotz Parallelität stabil bleiben');
+
+    // Blättern auf Seite 2 kommt sofort aus dem refinedCache ohne neue HTTP-Calls
+    const callsBeforePage2 = requestedPages.length;
+    const res2 = await client.searchMessages({ q: 'Rechnung -Storno', page: 2, pageSize: 25, maxRefineItems: 300 });
+    assert.equal(res2.fromCache, true);
+    assert.equal(res2.page, 2);
+    assert.equal(res2.items.length, 5);
+    assert.equal(requestedPages.length, callsBeforePage2);
+
+    // expandScan durchsucht das nächste Fenster (Batches 4..6) nahtlos weiter
+    const resExpanded = await client.searchMessages(
+        { q: 'Rechnung -Storno', page: 1, pageSize: 25, maxRefineItems: 300 },
+        undefined,
+        { expandScan: true }
+    );
+    assert.equal(resExpanded.scannedTotal, 600);
+    assert.equal(resExpanded.totalItems, 60);
+    assert.equal(resExpanded.hasMoreToScan, true);
+});
+
+test('Theme-Erkennung unterscheidet helle und dunkle Thunderbird-Themes zuverlässig', () => {
+    assert.ok(colorLuminance('#0b1120') < 0.2);
+    assert.ok(colorLuminance('#ffffff') > 0.9);
+    assert.equal(detectThunderbirdThemeMode({ colors: { frame: '#1c1b22', toolbar: '#2b2a33' } }), 'dark');
+    assert.equal(detectThunderbirdThemeMode({ colors: { frame: '#f9f9fb', toolbar: '#ffffff' } }), 'light');
+    assert.equal(detectThunderbirdThemeMode({ colors: { toolbar_text: '#f5f5f5' } }), 'dark');
+    assert.equal(detectThunderbirdThemeMode({}), null);
+});
+
+test('prepareHtmlForPreview injiziert Dark-Mode-Stylesheet sauber in HTML-Mails', () => {
+    const html = '<html><head><title>Mail</title></head><body><p>Hallo Welt</p></body></html>';
+    const darkOut = prepareHtmlForPreview(html, { darkMode: true });
+    assert.match(darkOut, /data-ma-preview-theme="dark"/);
+    assert.match(darkOut, /invert\(0\.88\)/);
+    assert.match(darkOut, /hue-rotate\(180deg\)/);
+
+    const lightOut = prepareHtmlForPreview(html, { darkMode: false });
+    assert.match(lightOut, /data-ma-preview-theme="light"/);
+    assert.ok(!lightOut.includes('invert(0.88)'));
+});
+
+test('sanitizeSettings unterstützt darkMailPreview und Suchtiefe bis 2000', () => {
+    const defaults = sanitizeSettings({});
+    assert.equal(defaults.darkMailPreview, true);
+
+    const custom = sanitizeSettings({ darkMailPreview: false, maxRefineItems: 2000 });
+    assert.equal(custom.darkMailPreview, false);
+    assert.equal(custom.maxRefineItems, 2000);
 });

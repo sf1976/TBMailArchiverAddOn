@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v2.4.0)'
+        description: 'Release tag (e.g. v2.5.0)'
         required: true
-        default: 'v2.4.0'
+        default: 'v2.5.0'
 
 permissions:
   contents: write
@@ -54,7 +54,9 @@ jobs:
           - **Quick Filters & Saved Searches:** Last 7/30 days, This year, With attachment, `★ Save search` favorites
           - **Forward with Original Attachments** directly into Thunderbird's compose window
           - **Right-Click Context Menu:** Search selected text or message sender directly in Mail-Archiver
-          - **Search Highlighting, Clean Print/PDF, HTML/Plain-Text Toggle, Dark Mode & DE/EN Localization**
+          - **Fast Search for 10,000+ Results:** Real background request abort, LRU caching for pages/refined scans/emails, next-page & adjacent-mail prefetching, parallel batch scanning with progressive results, direct page jump (`« ‹ [1] / N › »`), skeleton loaders & optimistic header preview
+          - **Complete Dark Mode:** Automatic Thunderbird theme detection (`browser.theme`) & OS fallback, full dark UI & options styling, native dark scrollbars/controls, plus toggleable dark HTML email preview
+          - **Search Highlighting, Clean Print/PDF, HTML/Plain-Text Toggle & DE/EN Localization**
 
           ### Installation
           1. Download `mail-archiver-thunderbird.xpi` below.

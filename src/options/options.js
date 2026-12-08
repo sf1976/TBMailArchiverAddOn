@@ -8,6 +8,7 @@ import {
     saveSettings,
 } from '../storage/settings.js';
 import { applyI18n } from '../utils/i18n.js';
+import { applyResolvedTheme, watchSystemThemeChanges } from '../utils/theme.js';
 
 const form = document.getElementById('settings-form');
 const profileSelect = document.getElementById('profile-select');
@@ -31,6 +32,7 @@ const highlightTermsCheckbox = document.getElementById('highlight-terms');
 const defaultSortSelect = document.getElementById('default-sort');
 const defaultDirectionSelect = document.getElementById('default-direction');
 const autoLoadCheckbox = document.getElementById('auto-load');
+const darkMailPreviewCheckbox = document.getElementById('dark-mail-preview');
 const preferPlainCheckbox = document.getElementById('prefer-plain');
 const advancedSearchCheckbox = document.getElementById('advanced-search');
 const maxRefineItemsSelect = document.getElementById('max-refine-items');
@@ -117,7 +119,7 @@ function loadProfileIntoForm(profile) {
 }
 
 function populateForm(settings) {
-    document.documentElement.setAttribute('data-theme', settings.theme || 'system');
+    applyResolvedTheme(settings.theme || 'system');
     applyI18n(document, settings.language);
 
     workingProfiles = Array.isArray(settings.profiles) && settings.profiles.length > 0
@@ -137,6 +139,9 @@ function populateForm(settings) {
     defaultSortSelect.value = settings.defaultSort;
     defaultDirectionSelect.value = settings.defaultDirection;
     autoLoadCheckbox.checked = settings.autoLoadOnOpen;
+    if (darkMailPreviewCheckbox) {
+        darkMailPreviewCheckbox.checked = settings.darkMailPreview !== false;
+    }
     preferPlainCheckbox.checked = settings.preferPlainText;
     advancedSearchCheckbox.checked = settings.advancedSearch;
     maxRefineItemsSelect.value = String(settings.maxRefineItems);
@@ -170,6 +175,7 @@ function collectFormValues() {
         defaultSort: defaultSortSelect.value,
         defaultDirection: defaultDirectionSelect.value,
         autoLoadOnOpen: autoLoadCheckbox.checked,
+        darkMailPreview: darkMailPreviewCheckbox ? darkMailPreviewCheckbox.checked : true,
         preferPlainText: preferPlainCheckbox.checked,
         advancedSearch: advancedSearchCheckbox.checked,
         maxRefineItems: Number.parseInt(maxRefineItemsSelect.value, 10) || 500,
@@ -230,7 +236,13 @@ deleteProfileBtn.addEventListener('click', () => {
 });
 
 themeSelect.addEventListener('change', () => {
-    document.documentElement.setAttribute('data-theme', themeSelect.value || 'system');
+    applyResolvedTheme(themeSelect.value || 'system');
+});
+
+watchSystemThemeChanges(() => {
+    if ((themeSelect.value || 'system') === 'system') {
+        applyResolvedTheme('system');
+    }
 });
 
 languageSelect.addEventListener('change', () => {

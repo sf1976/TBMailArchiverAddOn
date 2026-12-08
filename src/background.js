@@ -196,16 +196,33 @@ async function fetchForwardAttachments(mail, settings) {
     return composeAttachments;
 }
 
-// Nachrichten-Handler für API-Requests (umgeht UI-CORS-Restriktionen), Compose-Aktionen und Einstellungen
+const activeFetches = new Map();
+
+// Nachrichten-Handler für API-Requests (umgeht UI-CORS-Restriktionen), Abort, Compose-Aktionen und Einstellungen
 browser.runtime.onMessage.addListener((message) => {
     if (!message || typeof message !== 'object') {
         return undefined;
     }
 
+    if (message.type === 'MAILARCHIV_API_ABORT') {
+        const entry = message.requestId ? activeFetches.get(message.requestId) : null;
+        if (entry) {
+            entry.userAborted = true;
+            entry.controller.abort();
+            activeFetches.delete(message.requestId);
+        }
+        return Promise.resolve({ ok: true, aborted: Boolean(entry) });
+    }
+
     if (message.type === 'MAILARCHIV_API_FETCH') {
         return (async () => {
             const timeoutMs = Math.min(120000, Math.max(3000, Number(message.timeoutMs) || 15000));
+            const requestId = message.requestId ? String(message.requestId) : '';
             const controller = new AbortController();
+            const stateEntry = { controller, userAborted: false };
+            if (requestId) {
+                activeFetches.set(requestId, stateEntry);
+            }
             const timer = setTimeout(() => controller.abort(), timeoutMs);
             try {
                 const res = await fetch(message.url, {
@@ -233,6 +250,13 @@ browser.runtime.onMessage.addListener((message) => {
                     text,
                 };
             } catch (err) {
+                if (stateEntry.userAborted) {
+                    return {
+                        ok: false,
+                        status: 0,
+                        aborted: true,
+                    };
+                }
                 const isTimeout = err?.name === 'AbortError';
                 return {
                     ok: false,
@@ -243,6 +267,9 @@ browser.runtime.onMessage.addListener((message) => {
                 };
             } finally {
                 clearTimeout(timer);
+                if (requestId && activeFetches.get(requestId) === stateEntry) {
+                    activeFetches.delete(requestId);
+                }
             }
         })();
     }

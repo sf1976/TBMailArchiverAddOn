@@ -1,26 +1,45 @@
 import { MailArchiverClient } from '../api/mailarchiver-client.js';
 import { loadSettings, saveSettings } from '../storage/settings.js';
 import { extractSender, parseAddressList } from '../utils/compose-helper.js';
-import { extractHighlightTerms, highlightHtmlString, renderHighlightedText } from '../utils/highlight.js';
+import { extractHighlightTerms, prepareHtmlForPreview, renderHighlightedText } from '../utils/highlight.js';
 import { applyI18n, t } from '../utils/i18n.js';
+import { applyResolvedTheme, watchSystemThemeChanges } from '../utils/theme.js';
+
+const LARGE_RESULTS_THRESHOLD = 1000;
+const FILTER_DEBOUNCE_MS = 180;
+const PREFETCH_DELAY_MS = 220;
 
 const state = {
     settings: null,
     client: null,
+    resolvedTheme: 'light',
     items: [],
     page: 1,
     totalPages: 1,
     totalItems: 0,
     refined: false,
     scannedTotal: 0,
+    serverTotal: 0,
+    hasMoreToScan: false,
+    scanning: false,
+    fromCache: false,
+    durationMs: 0,
     hasAttachmentsOnly: false,
     activeRange: '',
     forceViewMode: null, // null | 'html' | 'text'
+    forceMailDarkMode: null, // null | true | false
     savedSearches: [],
+    recentSearches: [],
     selectedId: null,
     selectedMessage: null,
     searchAbort: null,
+    prefetchAbort: null,
+    prefetchTimer: null,
+    filterDebounceTimer: null,
     detailAbort: null,
+    searchSeq: 0,
+    detailSeq: 0,
+    lastAccountKey: '',
 };
 
 const els = {
@@ -28,6 +47,8 @@ const els = {
     connectionSubtitle: document.getElementById('connection-subtitle'),
     searchForm: document.getElementById('search-form'),
     searchInput: document.getElementById('search-input'),
+    recentSearchesDatalist: document.getElementById('recent-searches-datalist'),
+    refreshSearch: document.getElementById('refresh-search'),
     toggleFilters: document.getElementById('toggle-filters'),
     resetFilters: document.getElementById('reset-filters'),
     filtersPanel: document.getElementById('filters-panel'),
@@ -51,10 +72,20 @@ const els = {
     setupBannerText: document.getElementById('setup-banner-text'),
     toastBar: document.getElementById('toast-bar'),
     resultsCount: document.getElementById('results-count'),
+    firstPage: document.getElementById('first-page'),
     prevPage: document.getElementById('prev-page'),
+    pageInput: document.getElementById('page-input'),
+    pageTotal: document.getElementById('page-total'),
     nextPage: document.getElementById('next-page'),
-    pageIndicator: document.getElementById('page-indicator'),
+    lastPage: document.getElementById('last-page'),
+    listProgress: document.getElementById('list-progress'),
+    largeResultsBar: document.getElementById('large-results-bar'),
+    hintRange30d: document.getElementById('hint-range-30d'),
+    hintRangeYear: document.getElementById('hint-range-year'),
+    hintOpenFilters: document.getElementById('hint-open-filters'),
     messageList: document.getElementById('message-list'),
+    loadMoreWrap: document.getElementById('load-more-wrap'),
+    btnLoadMore: document.getElementById('btn-load-more'),
     detailEmpty: document.getElementById('detail-empty'),
     detailContent: document.getElementById('detail-content'),
     detailSubject: document.getElementById('detail-subject'),
@@ -66,6 +97,8 @@ const els = {
     detailFolder: document.getElementById('detail-folder'),
     detailAttachments: document.getElementById('detail-attachments'),
     attachmentsList: document.getElementById('attachments-list'),
+    detailProgress: document.getElementById('detail-progress'),
+    detailBodyLoading: document.getElementById('detail-body-loading'),
     detailHtmlFrame: document.getElementById('detail-html-frame'),
     detailTextBody: document.getElementById('detail-text-body'),
     btnNewToSender: document.getElementById('btn-new-to-sender'),
@@ -76,6 +109,7 @@ const els = {
     btnCopySender: document.getElementById('btn-copy-sender'),
     btnPrint: document.getElementById('btn-print'),
     btnToggleView: document.getElementById('btn-toggle-view'),
+    btnToggleMailTheme: document.getElementById('btn-toggle-mail-theme'),
     btnDownloadEml: document.getElementById('btn-download-eml'),
     printFrame: document.getElementById('print-frame'),
 };
@@ -123,12 +157,16 @@ function openSettings() {
     });
 }
 
-function applyTheme(theme = 'system') {
-    document.documentElement.setAttribute('data-theme', theme || 'system');
+async function applyTheme(theme = 'system') {
+    const prevResolved = state.resolvedTheme;
+    state.resolvedTheme = await applyResolvedTheme(theme || 'system');
     if (els.themeToggleBtn) {
         const icon = theme === 'dark' ? '🌙' : (theme === 'light' ? '☀️' : '🌗');
         els.themeToggleBtn.textContent = icon;
-        els.themeToggleBtn.title = `Design: ${theme} (Klick zum Wechseln)`;
+        els.themeToggleBtn.title = `Design: ${theme} (aktiv: ${state.resolvedTheme === 'dark' ? 'Dunkel' : 'Hell'} – Klick zum Wechseln)`;
+    }
+    if (prevResolved !== state.resolvedTheme && state.selectedMessage) {
+        renderMessageDetail(state.selectedMessage);
     }
 }
 
@@ -150,8 +188,26 @@ function renderProfileSwitcher(settings) {
     }
 }
 
-function applyDisplayPreferences(settings) {
-    applyTheme(settings.theme);
+function renderRecentSearches() {
+    if (!els.recentSearchesDatalist) return;
+    els.recentSearchesDatalist.innerHTML = '';
+    for (const q of state.recentSearches) {
+        const opt = document.createElement('option');
+        opt.value = q;
+        els.recentSearchesDatalist.appendChild(opt);
+    }
+}
+
+function recordRecentSearch(query) {
+    const clean = String(query || '').trim();
+    if (clean.length < 2) return;
+    state.recentSearches = [clean, ...state.recentSearches.filter((q) => q !== clean)].slice(0, 12);
+    renderRecentSearches();
+    browser.storage.local.set({ recentSearches: state.recentSearches }).catch(() => {});
+}
+
+async function applyDisplayPreferences(settings) {
+    await applyTheme(settings.theme);
     applyI18n(document, settings.language);
     renderProfileSwitcher(settings);
     const title = settings.displayName || 'Mail-Archiver';
@@ -167,19 +223,30 @@ function applyDisplayPreferences(settings) {
     }
 }
 
-async function initClient() {
+async function initClient({ forceReloadAccounts = false } = {}) {
     state.settings = await loadSettings();
-    applyDisplayPreferences(state.settings);
+    await applyDisplayPreferences(state.settings);
     els.connectionSubtitle.textContent = 'Archivierte E-Mails durchsuchen';
 
-    state.client = new MailArchiverClient({
-        baseUrl: state.settings.baseUrl,
-        apiPathPrefix: state.settings.apiPathPrefix,
-        authHeaderName: state.settings.authHeaderName,
-        authHeaderPrefix: state.settings.authHeaderPrefix,
-        apiKey: state.settings.apiKey,
-        timeoutMs: (state.settings.timeoutSeconds || 15) * 1000,
-    });
+    const accountKey = JSON.stringify([
+        state.settings.baseUrl,
+        state.settings.apiPathPrefix,
+        state.settings.authHeaderName,
+        state.settings.authHeaderPrefix,
+        state.settings.apiKey,
+        state.settings.timeoutSeconds,
+    ]);
+
+    if (!state.client || state.lastAccountKey !== accountKey) {
+        state.client = new MailArchiverClient({
+            baseUrl: state.settings.baseUrl,
+            apiPathPrefix: state.settings.apiPathPrefix,
+            authHeaderName: state.settings.authHeaderName,
+            authHeaderPrefix: state.settings.authHeaderPrefix,
+            apiKey: state.settings.apiKey,
+            timeoutMs: (state.settings.timeoutSeconds || 15) * 1000,
+        });
+    }
 
     if (!state.settings.baseUrl) {
         els.connectionSubtitle.textContent = 'Einmalige Einrichtung erforderlich';
@@ -194,14 +261,23 @@ async function initClient() {
     }
 
     hideBanner();
+    if (!forceReloadAccounts && state.lastAccountKey === accountKey && els.filterAccount.options.length > 1) {
+        return true;
+    }
+
     try {
         const accounts = await state.client.getAccounts();
+        state.lastAccountKey = accountKey;
+        const previousSelection = els.filterAccount.value;
         els.filterAccount.innerHTML = '<option value="">Alle Postfächer</option>';
         for (const acc of accounts) {
             const opt = document.createElement('option');
             opt.value = String(acc.id ?? acc.accountId ?? '');
             opt.textContent = acc.emailAddress || acc.email || acc.name || `Konto #${opt.value}`;
             els.filterAccount.appendChild(opt);
+        }
+        if (previousSelection) {
+            els.filterAccount.value = previousSelection;
         }
         els.connectionSubtitle.textContent = `Verbunden · ${accounts.length} ${accounts.length === 1 ? 'Postfach' : 'Postfächer'}`;
         return true;
@@ -230,19 +306,99 @@ function currentSearchParams(page = 1) {
     };
 }
 
+function setListLoading(isLoading, { showSkeleton = false } = {}) {
+    els.listProgress?.classList.toggle('hidden', !isLoading);
+    els.messageList.classList.toggle('is-loading', isLoading && !showSkeleton);
+    if (isLoading && showSkeleton) {
+        const frag = document.createDocumentFragment();
+        for (let i = 0; i < 8; i += 1) {
+            const sk = document.createElement('div');
+            sk.className = 'skeleton-item';
+            sk.innerHTML = '<div class="skeleton-line w-60"></div><div class="skeleton-line w-85"></div><div class="skeleton-line w-40"></div>';
+            frag.appendChild(sk);
+        }
+        els.messageList.innerHTML = '';
+        els.messageList.appendChild(frag);
+    }
+}
+
+function updatePagerControls() {
+    const totalPages = Math.max(1, state.totalPages);
+    const currentPage = Math.min(Math.max(1, state.page), totalPages);
+    if (els.pageInput) {
+        els.pageInput.value = String(currentPage);
+        els.pageInput.max = String(totalPages);
+        els.pageInput.disabled = totalPages <= 1;
+    }
+    if (els.pageTotal) {
+        els.pageTotal.textContent = `/ ${totalPages.toLocaleString('de-DE')}`;
+    }
+    if (els.firstPage) els.firstPage.disabled = currentPage <= 1;
+    els.prevPage.disabled = currentPage <= 1;
+    els.nextPage.disabled = currentPage >= totalPages;
+    if (els.lastPage) els.lastPage.disabled = currentPage >= totalPages;
+}
+
+function updateResultsHeader() {
+    const timingSuffix = state.scanning
+        ? ' · prüfe weitere…'
+        : (state.fromCache
+            ? ' · ⚡ Cache'
+            : (state.durationMs > 0 ? ` · ${state.durationMs} ms` : ''));
+
+    if (state.refined) {
+        const ofServer = state.serverTotal > state.scannedTotal
+            ? ` / ${state.serverTotal.toLocaleString('de-DE')}`
+            : '';
+        els.resultsCount.textContent = `${state.totalItems.toLocaleString('de-DE')} Treffer (${state.scannedTotal.toLocaleString('de-DE')}${ofServer} geprüft)${timingSuffix}`;
+    } else {
+        els.resultsCount.textContent = `${state.totalItems.toLocaleString('de-DE')} Treffer${timingSuffix}`;
+    }
+    els.resultsCount.title = els.resultsCount.textContent;
+
+    // Eingrenzen-Hinweis bei sehr großen Treffermengen (> 1.000) ohne Datumsfilter
+    const effectiveTotal = state.refined ? state.serverTotal : state.totalItems;
+    const hasDateFilter = Boolean(els.filterStartDate.value || els.filterEndDate.value);
+    const showLargeHint = !state.scanning && effectiveTotal > LARGE_RESULTS_THRESHOLD && !hasDateFilter;
+    els.largeResultsBar?.classList.toggle('hidden', !showLargeHint);
+
+    // "Weitere Treffer durchsuchen" bei verfeinerter Suche mit weiteren Server-Treffern
+    const showLoadMore = state.refined && state.hasMoreToScan && !state.scanning;
+    els.loadMoreWrap?.classList.toggle('hidden', !showLoadMore);
+    if (showLoadMore && els.btnLoadMore) {
+        const nextStep = Math.min(
+            state.settings?.maxRefineItems || 500,
+            Math.max(0, state.serverTotal - state.scannedTotal)
+        );
+        els.btnLoadMore.disabled = false;
+        els.btnLoadMore.textContent = `${t('btnLoadMore', state.settings?.language)} (+${nextStep.toLocaleString('de-DE')} von ${state.serverTotal.toLocaleString('de-DE')})`;
+    }
+}
+
+function updateSelectionOnly(selectedId) {
+    const targetId = String(selectedId ?? '');
+    const nodes = els.messageList.querySelectorAll('.message-item');
+    for (const node of nodes) {
+        const isSel = node.dataset.id === targetId;
+        node.classList.toggle('is-selected', isSel);
+        node.setAttribute('aria-selected', String(isSel));
+        if (isSel) {
+            node.scrollIntoView({ block: 'nearest' });
+        }
+    }
+}
+
 function renderList() {
-    els.resultsCount.textContent = state.refined
-        ? `${state.totalItems.toLocaleString('de-DE')} Treffer (gefiltert aus ${state.scannedTotal.toLocaleString('de-DE')})`
-        : `${state.totalItems.toLocaleString('de-DE')} Treffer`;
-    els.pageIndicator.textContent = `${state.page} / ${Math.max(1, state.totalPages)}`;
-    els.prevPage.disabled = state.page <= 1;
-    els.nextPage.disabled = state.page >= state.totalPages;
+    updateResultsHeader();
+    updatePagerControls();
 
     els.messageList.innerHTML = '';
     if (!state.items.length) {
         const empty = document.createElement('div');
         empty.className = 'empty-state';
-        empty.textContent = 'Keine archivierten E-Mails für diese Suche gefunden.';
+        empty.textContent = state.scanning
+            ? 'Durchsuche weitere Treffer…'
+            : 'Keine archivierten E-Mails für diese Suche gefunden.';
         els.messageList.appendChild(empty);
         return;
     }
@@ -251,11 +407,17 @@ function renderList() {
         ? extractHighlightTerms(els.searchInput.value)
         : [];
 
+    const frag = document.createDocumentFragment();
+    const selectedIdStr = String(state.selectedId ?? '');
+
     for (const item of state.items) {
         const sender = extractSender(item);
+        const isSelected = String(item.id) === selectedIdStr;
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = 'message-item' + (String(item.id) === String(state.selectedId) ? ' is-selected' : '');
+        btn.role = 'option';
+        btn.setAttribute('aria-selected', String(isSelected));
+        btn.className = 'message-item' + (isSelected ? ' is-selected' : '');
         btn.dataset.id = String(item.id);
 
         const top = document.createElement('div');
@@ -295,24 +457,78 @@ function renderList() {
 
         btn.append(top, subjectEl, meta);
         btn.addEventListener('click', () => selectMessage(item.id));
-        els.messageList.appendChild(btn);
+        frag.appendChild(btn);
+    }
+
+    els.messageList.appendChild(frag);
+}
+
+function cancelPrefetch() {
+    clearTimeout(state.prefetchTimer);
+    if (state.prefetchAbort) {
+        state.prefetchAbort.abort();
+        state.prefetchAbort = null;
     }
 }
 
-async function runSearch(page = 1) {
+function scheduleNextPagePrefetch(params, currentPage, totalPages) {
+    cancelPrefetch();
+    if (!state.client || state.refined || currentPage >= totalPages) {
+        return;
+    }
+    state.prefetchTimer = setTimeout(() => {
+        state.prefetchAbort = new AbortController();
+        state.client.prefetchSearchPage(
+            { ...params, page: currentPage + 1 },
+            state.prefetchAbort.signal
+        );
+    }, PREFETCH_DELAY_MS);
+}
+
+function prefetchAdjacentMessages(currentId) {
+    if (!state.client || !state.items.length) return;
+    const idx = state.items.findIndex((i) => String(i.id) === String(currentId));
+    if (idx < 0) return;
+    const nextItem = state.items[idx + 1];
+    if (nextItem?.id) {
+        state.client.prefetchMessage(nextItem.id);
+    }
+}
+
+async function runSearch(page = 1, { forceRefresh = false, expandScan = false } = {}) {
+    clearTimeout(state.filterDebounceTimer);
+    cancelPrefetch();
+
     if (!state.client || !state.settings?.baseUrl || !state.settings?.apiKey) {
         const ok = await initClient();
         if (!ok) return;
+    }
+
+    if (forceRefresh) {
+        state.client.clearCache();
     }
 
     if (state.searchAbort) {
         state.searchAbort.abort();
     }
     state.searchAbort = new AbortController();
+    const mySeq = ++state.searchSeq;
+    const params = currentSearchParams(page);
 
-    els.resultsCount.textContent = 'Suche läuft…';
-    try {
-        const res = await state.client.searchMessages(currentSearchParams(page), state.searchAbort.signal);
+    if (params.q) {
+        recordRecentSearch(params.q);
+    }
+
+    const showSkeleton = state.items.length === 0 && !expandScan;
+    setListLoading(true, { showSkeleton });
+    if (expandScan && els.btnLoadMore) {
+        els.btnLoadMore.disabled = true;
+        els.btnLoadMore.textContent = 'Durchsuche weitere Treffer…';
+    }
+    els.resultsCount.textContent = expandScan ? 'Durchsuche weitere Treffer…' : 'Suche läuft…';
+
+    const applySearchResult = (res) => {
+        if (mySeq !== state.searchSeq) return;
         hideBanner();
         state.items = res.items;
         state.page = res.page;
@@ -320,21 +536,67 @@ async function runSearch(page = 1) {
         state.totalItems = res.totalItems;
         state.refined = Boolean(res.refined);
         state.scannedTotal = Number(res.scannedTotal || 0);
+        state.serverTotal = Number(res.serverTotal ?? res.totalItems ?? 0);
+        state.hasMoreToScan = Boolean(res.hasMoreToScan);
+        state.scanning = Boolean(res.scanning);
+        state.fromCache = Boolean(res.fromCache);
+        state.durationMs = Number(res.durationMs || 0);
         renderList();
+    };
+
+    try {
+        const res = await state.client.searchMessages(params, state.searchAbort.signal, {
+            forceRefresh,
+            expandScan,
+            onProgress: (partial) => {
+                if (mySeq !== state.searchSeq) return;
+                // Sofort erste Treffer sichtbar machen, Progress-Balken aber aktiv lassen
+                els.messageList.classList.remove('is-loading');
+                applySearchResult(partial);
+            },
+        });
+        if (mySeq !== state.searchSeq) return;
+        setListLoading(false);
+        applySearchResult(res);
+        scheduleNextPagePrefetch(params, res.page, res.totalPages);
+        // Erste Nachricht auf neuer Seite schon vorladen für schnelleres Anklicken
+        if (res.items.length > 0 && !state.selectedId) {
+            state.client.prefetchMessage(res.items[0].id);
+        }
     } catch (err) {
-        if (err?.name === 'AbortError') return;
+        if (err?.name === 'AbortError' || mySeq !== state.searchSeq) return;
+        setListLoading(false);
         showBanner(err.message || 'Suche fehlgeschlagen.');
         els.resultsCount.textContent = 'Fehler';
     }
 }
 
-function renderMessageDetail(msg) {
-    state.selectedMessage = msg;
-    els.detailEmpty.classList.add('hidden');
-    els.detailContent.classList.remove('hidden');
+function scheduleDebouncedSearch(page = 1) {
+    clearTimeout(state.filterDebounceTimer);
+    state.filterDebounceTimer = setTimeout(() => {
+        runSearch(page);
+    }, FILTER_DEBOUNCE_MS);
+}
 
+function isEffectiveDarkMode() {
+    return state.resolvedTheme === 'dark';
+}
+
+function shouldUseDarkMailPreview() {
+    if (!isEffectiveDarkMode()) return false;
+    if (state.forceMailDarkMode !== null) {
+        return state.forceMailDarkMode;
+    }
+    return state.settings?.darkMailPreview !== false;
+}
+
+function renderMessageHeaderFields(msg) {
     const sender = extractSender(msg);
-    els.detailSubject.textContent = msg.subject || '(Kein Betreff)';
+    const hlTerms = state.settings?.highlightSearchTerms !== false
+        ? extractHighlightTerms(els.searchInput.value)
+        : [];
+
+    renderHighlightedText(els.detailSubject, msg.subject || '(Kein Betreff)', hlTerms);
     els.detailFrom.textContent = sender.formatted || '–';
 
     const toText = parseAddressList(msg.to).map((a) => a.formatted).join(', ');
@@ -352,6 +614,28 @@ function renderMessageDetail(msg) {
 
     els.detailDate.textContent = formatLongDate(msg.sentDate || msg.receivedDate);
     els.detailFolder.textContent = msg.folder || '–';
+}
+
+function renderMessagePreviewStub(summaryItem) {
+    els.detailEmpty.classList.add('hidden');
+    els.detailContent.classList.remove('hidden');
+    renderMessageHeaderFields(summaryItem);
+    els.detailAttachments.classList.add('hidden');
+    els.attachmentsList.innerHTML = '';
+    els.detailHtmlFrame.classList.add('hidden');
+    els.detailTextBody.classList.add('hidden');
+    els.detailProgress?.classList.remove('hidden');
+    els.detailBodyLoading?.classList.remove('hidden');
+}
+
+function renderMessageDetail(msg) {
+    state.selectedMessage = msg;
+    els.detailEmpty.classList.add('hidden');
+    els.detailContent.classList.remove('hidden');
+    els.detailProgress?.classList.add('hidden');
+    els.detailBodyLoading?.classList.add('hidden');
+
+    renderMessageHeaderFields(msg);
 
     const attachments = Array.isArray(msg.attachments) ? msg.attachments : [];
     els.attachmentsList.innerHTML = '';
@@ -378,22 +662,34 @@ function renderMessageDetail(msg) {
     const hlTerms = state.settings?.highlightSearchTerms !== false
         ? extractHighlightTerms(els.searchInput.value)
         : [];
-
-    renderHighlightedText(els.detailSubject, msg.subject || '(Kein Betreff)', hlTerms);
+    const showingHtml = hasHtml && !(preferPlain && hasText);
 
     if (els.btnToggleView) {
         els.btnToggleView.disabled = !(hasHtml && hasText);
-        els.btnToggleView.textContent = (hasHtml && !(preferPlain && hasText))
+        els.btnToggleView.textContent = showingHtml
             ? t('btnAsText', state.settings?.language)
             : t('btnAsHtml', state.settings?.language);
     }
 
-    if (hasHtml && !(preferPlain && hasText)) {
+    const useDarkMail = showingHtml && shouldUseDarkMailPreview();
+    if (els.btnToggleMailTheme) {
+        const showMailThemeToggle = showingHtml && isEffectiveDarkMode();
+        els.btnToggleMailTheme.classList.toggle('hidden', !showMailThemeToggle);
+        if (showMailThemeToggle) {
+            els.btnToggleMailTheme.textContent = useDarkMail
+                ? t('btnMailLight', state.settings?.language)
+                : t('btnMailDark', state.settings?.language);
+        }
+    }
+
+    if (showingHtml) {
         els.detailTextBody.classList.add('hidden');
         els.detailHtmlFrame.classList.remove('hidden');
-        els.detailHtmlFrame.srcdoc = hlTerms.length > 0
-            ? highlightHtmlString(String(msg.htmlBody), hlTerms)
-            : String(msg.htmlBody);
+        els.detailHtmlFrame.classList.toggle('is-original-light', !useDarkMail);
+        els.detailHtmlFrame.srcdoc = prepareHtmlForPreview(String(msg.htmlBody), {
+            terms: hlTerms,
+            darkMode: useDarkMail,
+        });
     } else {
         els.detailHtmlFrame.classList.add('hidden');
         els.detailHtmlFrame.srcdoc = '';
@@ -405,18 +701,38 @@ function renderMessageDetail(msg) {
 async function selectMessage(id) {
     state.selectedId = id;
     state.forceViewMode = null;
-    renderList();
+    state.forceMailDarkMode = null;
+    updateSelectionOnly(id);
 
     if (state.detailAbort) {
         state.detailAbort.abort();
     }
     state.detailAbort = new AbortController();
+    const myDetailSeq = ++state.detailSeq;
+
+    // 1. Sofortiger 0-ms-Treffer aus Detail-Cache?
+    const cached = state.client?.getCachedMessage(id);
+    if (cached) {
+        renderMessageDetail(cached);
+        prefetchAdjacentMessages(id);
+        return;
+    }
+
+    // 2. Optimistische Sofort-Vorschau der Kopfdaten aus der Trefferliste
+    const listSummary = state.items.find((item) => String(item.id) === String(id));
+    if (listSummary) {
+        renderMessagePreviewStub(listSummary);
+    }
 
     try {
         const msg = await state.client.getMessage(id, state.detailAbort.signal);
+        if (myDetailSeq !== state.detailSeq) return;
         renderMessageDetail(msg);
+        prefetchAdjacentMessages(id);
     } catch (err) {
-        if (err?.name === 'AbortError') return;
+        if (err?.name === 'AbortError' || myDetailSeq !== state.detailSeq) return;
+        els.detailProgress?.classList.add('hidden');
+        els.detailBodyLoading?.classList.add('hidden');
         showToast(err.message || 'Nachricht konnte nicht geladen werden.');
     }
 }
@@ -522,6 +838,10 @@ els.searchForm.addEventListener('submit', (e) => {
     runSearch(1);
 });
 
+els.refreshSearch?.addEventListener('click', () => {
+    runSearch(state.page, { forceRefresh: true });
+});
+
 els.toggleFilters.addEventListener('click', () => {
     const isHidden = els.filtersPanel.classList.toggle('hidden');
     els.toggleFilters.setAttribute('aria-expanded', String(!isHidden));
@@ -583,10 +903,21 @@ for (const btn of [els.chipRange7d, els.chipRange30d, els.chipRangeYear]) {
     btn?.addEventListener('click', () => applyDateRange(btn.dataset.range));
 }
 
+els.hintRange30d?.addEventListener('click', () => applyDateRange('30d'));
+els.hintRangeYear?.addEventListener('click', () => applyDateRange('year'));
+els.hintOpenFilters?.addEventListener('click', () => {
+    els.filtersPanel.classList.remove('hidden');
+    els.toggleFilters.setAttribute('aria-expanded', 'true');
+});
+
 els.chipHasAttachments?.addEventListener('click', () => {
     state.hasAttachmentsOnly = !state.hasAttachmentsOnly;
     syncQuickChips();
     runSearch(1);
+});
+
+els.btnLoadMore?.addEventListener('click', () => {
+    runSearch(state.page, { expandScan: true });
 });
 
 function renderSavedSearches() {
@@ -664,6 +995,12 @@ els.btnToggleView?.addEventListener('click', () => {
     renderMessageDetail(state.selectedMessage);
 });
 
+els.btnToggleMailTheme?.addEventListener('click', () => {
+    if (!state.selectedMessage) return;
+    state.forceMailDarkMode = !shouldUseDarkMailPreview();
+    renderMessageDetail(state.selectedMessage);
+});
+
 els.btnPrint?.addEventListener('click', printSelectedMessage);
 
 els.themeToggleBtn?.addEventListener('click', async () => {
@@ -671,7 +1008,7 @@ els.themeToggleBtn?.addEventListener('click', async () => {
     const current = state.settings?.theme || 'system';
     const nextTheme = order[(order.indexOf(current) + 1) % order.length];
     state.settings = await saveSettings({ theme: nextTheme });
-    applyTheme(nextTheme);
+    await applyTheme(nextTheme);
 });
 
 els.profileSwitcher?.addEventListener('change', async () => {
@@ -679,24 +1016,53 @@ els.profileSwitcher?.addEventListener('change', async () => {
     if (!targetId) return;
     state.selectedId = null;
     state.selectedMessage = null;
+    state.items = [];
     els.detailContent.classList.add('hidden');
     els.detailEmpty.classList.remove('hidden');
     await saveSettings({ activeProfileId: targetId });
-    const ok = await initClient();
+    const ok = await initClient({ forceReloadAccounts: true });
     if (ok) runSearch(1);
 });
 
 for (const ctrl of [els.filterAccount, els.filterDirection, els.filterStartDate, els.filterEndDate, els.filterSort]) {
-    ctrl.addEventListener('change', () => runSearch(1));
+    ctrl.addEventListener('change', () => {
+        if (ctrl === els.filterStartDate || ctrl === els.filterEndDate) {
+            state.activeRange = '';
+            syncQuickChips();
+        }
+        scheduleDebouncedSearch(1);
+    });
 }
 
+function jumpToPage(rawPage) {
+    const maxPage = Math.max(1, state.totalPages);
+    const parsed = Number.parseInt(String(rawPage || 1), 10);
+    const target = Number.isNaN(parsed) ? state.page : Math.min(maxPage, Math.max(1, parsed));
+    if (els.pageInput) {
+        els.pageInput.value = String(target);
+    }
+    if (target !== state.page) {
+        runSearch(target);
+    }
+}
+
+els.firstPage?.addEventListener('click', () => jumpToPage(1));
 els.prevPage.addEventListener('click', () => {
     if (state.page > 1) runSearch(state.page - 1);
 });
-
 els.nextPage.addEventListener('click', () => {
     if (state.page < state.totalPages) runSearch(state.page + 1);
 });
+els.lastPage?.addEventListener('click', () => jumpToPage(state.totalPages));
+
+els.pageInput?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+        e.preventDefault();
+        jumpToPage(els.pageInput.value);
+        els.pageInput.blur();
+    }
+});
+els.pageInput?.addEventListener('change', () => jumpToPage(els.pageInput.value));
 
 els.openSettingsBtn.addEventListener('click', openSettings);
 els.bannerSettingsBtn.addEventListener('click', openSettings);
@@ -743,13 +1109,16 @@ els.btnDownloadEml.addEventListener('click', async () => {
 
 // Tastaturnavigation: "/" fokussiert Suche, Pfeil hoch/runter blättert in der Trefferliste
 document.addEventListener('keydown', (e) => {
-    if (e.key === '/' && document.activeElement !== els.searchInput && document.activeElement?.tagName !== 'INPUT') {
+    const activeTag = document.activeElement?.tagName;
+    const isEditingInput = activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT';
+
+    if (e.key === '/' && !isEditingInput) {
         e.preventDefault();
         els.searchInput.focus();
         els.searchInput.select();
         return;
     }
-    if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && state.items.length > 0 && document.activeElement?.tagName !== 'INPUT') {
+    if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && state.items.length > 0 && !isEditingInput) {
         e.preventDefault();
         const idx = state.items.findIndex((i) => String(i.id) === String(state.selectedId));
         const nextIdx = e.key === 'ArrowDown'
@@ -767,20 +1136,29 @@ browser.runtime.onMessage.addListener((message) => {
     }
 });
 
+// Thunderbird- / System-Theme-Wechsel live übernehmen
+watchSystemThemeChanges(() => {
+    if ((state.settings?.theme || 'system') === 'system') {
+        applyTheme('system');
+    }
+});
+
 // Reagieren, wenn Einstellungen gespeichert wurden
 browser.storage.onChanged.addListener(async (changes, area) => {
     if (area !== 'local') return;
     const relevant = [
         'apiKey', 'baseUrl', 'apiPathPrefix', 'authHeaderName', 'authHeaderPrefix',
         'timeoutSeconds', 'pageSize', 'displayName', 'defaultSort', 'defaultDirection',
-        'preferPlainText', 'advancedSearch', 'maxRefineItems', 'theme', 'language',
+        'preferPlainText', 'darkMailPreview', 'advancedSearch', 'maxRefineItems', 'theme', 'language',
         'highlightSearchTerms', 'profiles', 'activeProfileId', 'forwardWithAttachments',
     ];
     if (relevant.some((key) => key in changes)) {
-        const ok = await initClient();
-        if (ok && (changes.apiKey || changes.baseUrl || changes.apiPathPrefix || changes.pageSize || changes.defaultSort || changes.defaultDirection || changes.advancedSearch || changes.maxRefineItems || changes.activeProfileId || changes.profiles)) {
-            runSearch(1);
-        } else if (state.selectedMessage && (changes.preferPlainText || changes.highlightSearchTerms || changes.language)) {
+        const connectionChanged = Boolean(changes.apiKey || changes.baseUrl || changes.apiPathPrefix || changes.activeProfileId || changes.profiles);
+        const ok = await initClient({ forceReloadAccounts: connectionChanged });
+        if (ok && (connectionChanged || changes.pageSize || changes.defaultSort || changes.defaultDirection || changes.advancedSearch || changes.maxRefineItems)) {
+            runSearch(1, { forceRefresh: connectionChanged });
+        } else if (state.selectedMessage && (changes.preferPlainText || changes.darkMailPreview || changes.highlightSearchTerms || changes.language || changes.theme)) {
+            state.forceMailDarkMode = null;
             renderMessageDetail(state.selectedMessage);
         }
     }
@@ -790,10 +1168,14 @@ async function bootstrap() {
     if (els.addonVersion && typeof browser !== 'undefined' && browser.runtime?.getManifest) {
         els.addonVersion.textContent = `v${browser.runtime.getManifest().version}`;
     }
-    const storedSaved = await browser.storage.local.get(['savedSearches']);
-    if (Array.isArray(storedSaved.savedSearches)) {
-        state.savedSearches = storedSaved.savedSearches;
+    const stored = await browser.storage.local.get(['savedSearches', 'recentSearches']);
+    if (Array.isArray(stored.savedSearches)) {
+        state.savedSearches = stored.savedSearches;
         renderSavedSearches();
+    }
+    if (Array.isArray(stored.recentSearches)) {
+        state.recentSearches = stored.recentSearches;
+        renderRecentSearches();
     }
     syncQuickChips();
 

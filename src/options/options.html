@@ -51,14 +51,14 @@
                     <small>
                         <strong>So erhältst du deinen Schlüssel (einmalig):</strong><br>
                         1. Im <a id="mailarchiv-web-link" href="#" target="_blank" rel="noopener">Mail-Archiver Web-Portal</a> anmelden.<br>
-                        <span id="http-sso-warning" class="hidden" style="color: #b45309; font-weight: 600;">Hinweis: Für Active-Directory-/SSO-Login bitte oben die HTTPS-Adresse bei „Web-Portal-URL“ eintragen (über HTTP schlägt OIDC-Login meist fehl).<br></span>
+                        <span id="http-sso-warning" class="hidden warn-inline">Hinweis: Für Active-Directory-/SSO-Login bitte oben die HTTPS-Adresse bei „Web-Portal-URL“ eintragen (über HTTP schlägt OIDC-Login meist fehl).<br></span>
                         2. Unter <strong>API Keys</strong> einen persönlichen Read-Only Schlüssel erzeugen und hier einfügen.<br>
                         3. Auf <strong>„Verbindung testen“</strong> und dann <strong>„Einstellungen speichern“</strong> klicken.
                     </small>
                 </div>
 
-                <details style="margin-bottom: 18px; border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; background: #f8fafc;">
-                    <summary style="cursor: pointer; font-weight: 600; font-size: 13px; color: var(--muted);">Erweiterte Server- &amp; API-Parameter (optional)</summary>
+                <details class="advanced-details">
+                    <summary>Erweiterte Server- &amp; API-Parameter (optional)</summary>
                     <div style="margin-top: 14px;">
                         <div class="grid-3">
                             <div class="field-group">
@@ -159,6 +159,13 @@
 
                 <div class="field-group">
                     <label class="checkbox-label">
+                        <input type="checkbox" id="dark-mail-preview" name="darkMailPreview">
+                        <span>HTML-E-Mails im dunklen Design automatisch augenfreundlich abdunkeln (jederzeit pro Mail umschaltbar)</span>
+                    </label>
+                </div>
+
+                <div class="field-group">
+                    <label class="checkbox-label">
                         <input type="checkbox" id="prefer-plain" name="preferPlainText">
                         <span>Standardmäßig Nur-Text-Ansicht statt HTML-Vorschau bevorzugen</span>
                     </label>
@@ -174,14 +181,15 @@
                     </div>
 
                     <div class="field-group">
-                        <label for="max-refine-items">Suchtiefe für lokale Filterung</label>
+                        <label for="max-refine-items">Suchtiefe pro Schritt (lokale Filterung)</label>
                         <select id="max-refine-items" name="maxRefineItems">
-                            <option value="100">100 Treffer (schnell)</option>
+                            <option value="100">100 Treffer (sehr schnell)</option>
                             <option value="250">250 Treffer</option>
                             <option value="500">500 Treffer (Empfohlen)</option>
-                            <option value="1000">1000 Treffer (tief)</option>
+                            <option value="1000">1.000 Treffer (tief)</option>
+                            <option value="2000">2.000 Treffer (sehr tief)</option>
                         </select>
-                        <small>Anzahl der Server-Treffer, die bei <code>-Begriff</code> oder <code>"Phrase"</code> lokal nachgefiltert werden.</small>
+                        <small>Wird parallel abgerufen und gecacht; bei großen Treffermengen lassen sich per Klick jederzeit weitere Blöcke nachdurchsuchen.</small>
                     </div>
                 </div>
 

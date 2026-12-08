@@ -21,12 +21,15 @@
                 <input
                     type="search"
                     id="search-input"
+                    list="recent-searches-datalist"
                     data-i18n-placeholder="searchPlaceholder"
                     placeholder='Suchen: Begriff, "exakte Phrase", -ausschließen, from:absender@example.com …'
                     title='Suchtipps: "Begriff Begriff" = exakte Phrase | -Begriff oder -"Phrase" = ausschließen | from:, -from:, to:, subject:, -subject:'
                     aria-label="Im Mail-Archiver suchen"
                 >
+                <datalist id="recent-searches-datalist"></datalist>
                 <button type="submit" class="btn btn-primary" id="search-submit" data-i18n="searchBtn">Suchen</button>
+                <button type="button" class="btn btn-ghost" id="refresh-search" data-i18n-title="btnRefresh" title="Cache leeren und neu laden">↻</button>
                 <button type="button" class="btn btn-ghost" id="toggle-filters" aria-expanded="false" data-i18n="filterBtn">Filter</button>
                 <button type="button" class="btn btn-ghost" id="reset-filters" data-i18n="resetBtn" title="Suche und Filter zurücksetzen">Zurücksetzen</button>
             </form>
@@ -106,13 +109,28 @@
                 <div class="list-header">
                     <span id="results-count" class="results-count">Bereit</span>
                     <div class="pager">
-                        <button type="button" class="btn btn-xs btn-ghost" id="prev-page" disabled>Zurück</button>
-                        <span id="page-indicator" class="page-indicator">1 / 1</span>
-                        <button type="button" class="btn btn-xs btn-ghost" id="next-page" disabled>Weiter</button>
+                        <button type="button" class="btn btn-xs btn-ghost" id="first-page" data-i18n-title="pageFirstTitle" title="Erste Seite" disabled>«</button>
+                        <button type="button" class="btn btn-xs btn-ghost" id="prev-page" title="Vorherige Seite" disabled>‹</button>
+                        <span class="page-jump">
+                            <input type="number" id="page-input" class="page-input" min="1" value="1" data-i18n-title="pageInputTitle" title="Seitenzahl eingeben und Enter drücken" aria-label="Seite">
+                            <span id="page-total" class="page-total">/ 1</span>
+                        </span>
+                        <button type="button" class="btn btn-xs btn-ghost" id="next-page" title="Nächste Seite" disabled>›</button>
+                        <button type="button" class="btn btn-xs btn-ghost" id="last-page" data-i18n-title="pageLastTitle" title="Letzte Seite" disabled>»</button>
                     </div>
+                </div>
+                <div id="list-progress" class="progress-bar hidden" aria-hidden="true"></div>
+                <div id="large-results-bar" class="large-results-bar hidden">
+                    <span data-i18n="largeResultHint">Viele Treffer – grenze bei Bedarf per Zeitraum oder Filter ein:</span>
+                    <button type="button" class="chip" id="hint-range-30d" data-i18n="range30d">Letzte 30 Tage</button>
+                    <button type="button" class="chip" id="hint-range-year" data-i18n="rangeYear">Dieses Jahr</button>
+                    <button type="button" class="chip" id="hint-open-filters" data-i18n="filterBtn">Filter</button>
                 </div>
                 <div id="message-list" class="message-list" role="listbox" aria-label="E-Mail-Liste">
                     <div class="empty-state">Gib einen Suchbegriff ein oder klicke auf „Suchen“, um archivierte E-Mails anzuzeigen.</div>
+                </div>
+                <div id="load-more-wrap" class="load-more-wrap hidden">
+                    <button type="button" class="btn btn-secondary btn-sm" id="btn-load-more" data-i18n="btnLoadMore">Weitere Treffer durchsuchen</button>
                 </div>
             </aside>
 
@@ -149,6 +167,9 @@
                         <button type="button" class="btn btn-ghost btn-sm" id="btn-toggle-view" title="Zwischen HTML- und Nur-Text-Ansicht umschalten">
                             HTML / Text
                         </button>
+                        <button type="button" class="btn btn-ghost btn-sm hidden" id="btn-toggle-mail-theme" title="Dunkle Mail-Vorschau / Originalfarben umschalten">
+                            Originalfarben
+                        </button>
                         <button type="button" class="btn btn-ghost btn-sm" id="btn-download-eml" data-i18n="btnEml" title="Original-E-Mail als .eml herunterladen">
                             .eml laden
                         </button>
@@ -180,6 +201,13 @@
                     </div>
 
                     <div class="detail-body-wrap">
+                        <div id="detail-progress" class="progress-bar hidden" aria-hidden="true"></div>
+                        <div id="detail-body-loading" class="detail-body-loading hidden" aria-hidden="true">
+                            <div class="skeleton-line w-85"></div>
+                            <div class="skeleton-line w-60"></div>
+                            <div class="skeleton-line w-85"></div>
+                            <div class="skeleton-line w-40"></div>
+                        </div>
                         <iframe
                             id="detail-html-frame"
                             class="detail-html-frame hidden"

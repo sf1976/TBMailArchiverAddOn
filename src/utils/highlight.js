@@ -117,3 +117,40 @@ export function highlightHtmlString(html, terms) {
         return raw;
     }
 }
+
+const DARK_MAIL_PREVIEW_CSS = [
+    'html{color-scheme:dark;background:#fff !important;color:#111 !important;filter:invert(0.88) hue-rotate(180deg);min-height:100%;}',
+    'body{background:transparent !important;margin:14px 16px;}',
+    'img,picture,video,svg,canvas,iframe,[style*="background-image"]{filter:invert(1) hue-rotate(180deg);}',
+    'mark.ma-hl{filter:invert(1) hue-rotate(180deg);background:#fde047 !important;color:#000 !important;padding:0 2px;border-radius:2px;}',
+].join('');
+
+const LIGHT_MAIL_BASE_CSS = 'html{color-scheme:light;}body{margin:14px 16px;}';
+
+/**
+ * Bereitet HTML-E-Mail-Inhalte für das sandboxed Vorschau-iframe auf:
+ * optionales Suchbegriff-Highlighting + augenfreundliches Dark-Mode-Rendering.
+ */
+export function prepareHtmlForPreview(html, { terms = [], darkMode = false } = {}) {
+    const raw = String(html || '');
+    if (!raw) {
+        return '';
+    }
+
+    let output = Array.isArray(terms) && terms.length > 0
+        ? highlightHtmlString(raw, terms)
+        : raw;
+
+    const styleTag = `<style data-ma-preview-theme="${darkMode ? 'dark' : 'light'}">${darkMode ? DARK_MAIL_PREVIEW_CSS : LIGHT_MAIL_BASE_CSS}</style>`;
+
+    if (/<\/head>/i.test(output)) {
+        return output.replace(/<\/head>/i, `${styleTag}</head>`);
+    }
+    if (/<head[^>]*>/i.test(output)) {
+        return output.replace(/<head[^>]*>/i, (m) => `${m}${styleTag}`);
+    }
+    if (/<html[^>]*>/i.test(output)) {
+        return output.replace(/<html[^>]*>/i, (m) => `${m}<head>${styleTag}</head>`);
+    }
+    return `<!DOCTYPE html><html><head><meta charset="UTF-8">${styleTag}</head><body>${output}</body></html>`;
+}

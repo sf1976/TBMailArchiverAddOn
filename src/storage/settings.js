@@ -45,6 +45,7 @@ export const DEFAULT_SETTINGS = {
     // Darstellung, Sprache & Verhalten
     displayName: 'Mail-Archiver',
     theme: 'system',
+    darkMailPreview: true,
     language: 'auto',
     pageSize: 25,
     defaultSort: 'sentDate:desc',
@@ -110,6 +111,7 @@ export function sanitizeSettings(raw = {}) {
 
         displayName: activeProfile.name || displayName,
         theme: themeVal,
+        darkMailPreview: merged.darkMailPreview !== false,
         language: langVal,
         pageSize: Math.min(100, Math.max(10, Number.parseInt(merged.pageSize ?? 25, 10) || 25)),
         defaultSort: sortVal,
@@ -117,7 +119,7 @@ export function sanitizeSettings(raw = {}) {
         autoLoadOnOpen: merged.autoLoadOnOpen !== false,
         preferPlainText: merged.preferPlainText === true,
         advancedSearch: merged.advancedSearch !== false,
-        maxRefineItems: Math.min(1000, Math.max(100, Number.parseInt(merged.maxRefineItems ?? 500, 10) || 500)),
+        maxRefineItems: Math.min(2000, Math.max(100, Number.parseInt(merged.maxRefineItems ?? 500, 10) || 500)),
         highlightSearchTerms: merged.highlightSearchTerms !== false,
 
         ownEmail: String(merged.ownEmail || '').trim(),

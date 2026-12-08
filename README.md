@@ -4,7 +4,7 @@ Universal, self-hostable **Thunderbird MailExtension** (Thunderbird 128 ESR+) fo
 
 ## Direct Download (with Automatic HTTPS Updates)
 
-- **Latest XPI (`v2.4.0`):** [mail-archiver-thunderbird.xpi](https://raw.githubusercontent.com/sf1976/TBMailArchiverAddOn/main/dist/mail-archiver-thunderbird.xpi)
+- **Latest XPI (`v2.5.0`):** [mail-archiver-thunderbird.xpi](https://raw.githubusercontent.com/sf1976/TBMailArchiverAddOn/main/dist/mail-archiver-thunderbird.xpi)
 - **Auto-Update Manifest:** [`dist/updates.json`](https://raw.githubusercontent.com/sf1976/TBMailArchiverAddOn/main/dist/updates.json)
 
 Once installed, Thunderbird automatically checks `dist/updates.json` over GitHub HTTPS and updates the add-on while keeping all user settings intact.
@@ -17,6 +17,13 @@ Once installed, Thunderbird automatically checks `dist/updates.json` over GitHub
   - Page size, default sort order, default direction, auto-load on open, plain-text preference
   - Own email address(es) for *Reply All* CC filtering, configurable reply/forward prefixes (`Re:`/`AW:`, `Fwd:`/`WG:`), quote toggle
   - **JSON Template Export/Import:** Export a company template *without* personal API key so colleagues can import server settings with one click
+- **Fast Search for 10,000+ Results:**
+  - Real request cancellation (`AbortController` bridged to background fetch), LRU cache for search pages, refined scans & email details (0 ms instant paging/re-opening)
+  - Background prefetching of next page and adjacent emails, parallel batch scanning with live progress updates & *"Scan more results"* pagination
+  - Direct page-jump input (`« ‹ [1] / 500 › »`), skeleton loaders, optimistic header preview & large-result quick-narrow hints
+- **Full Dark Mode Support:**
+  - Automatic detection of Thunderbird's active theme (`browser.theme`) and OS color scheme (`prefers-color-scheme`), plus manual Light / Dark / System toggle
+  - Consistent dark styling across all lists, inputs, dropdowns, scrollbars, badges, options & plain-text view, plus automatic eye-friendly dark HTML mail preview (toggleable to original colors per email)
 - **Advanced Search Syntax:**
   - `"exact phrase"` – exact phrase match
   - `-term` / `-"exact phrase"` – exclude terms or phrases
